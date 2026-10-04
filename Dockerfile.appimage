@@ -39,17 +39,17 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     python3-pip \
     python3-dev \
     python3-typing-extensions \
+    python3-venv \
     && apt-get clean
 
-# Upgrade typing_extensions to a version that supports TypeAlias
-RUN pip3 install --upgrade typing_extensions
+# Install aqt in its own virtualenv: newer Ubuntu bases (Qt 6.10 image) block
+# system-wide pip installs (PEP 668)
+RUN python3 -m venv /opt/aqt && \
+    /opt/aqt/bin/pip install --no-cache-dir --upgrade pip setuptools wheel typing_extensions && \
+    /opt/aqt/bin/pip install --no-cache-dir aqtinstall
 
-# Upgrade pip and install aqt
-RUN pip3 install --upgrade pip setuptools wheel && \
-    pip3 install --no-cache-dir aqtinstall
-
-# Install Qt Multimedia module using aqt
-RUN aqt install-qt linux desktop 6.5.0 -m qtmultimedia --outputdir /opt/Qt
+# Add Qt Multimedia for the Qt version the base image ships (QT_VERSION, QT_GCC)
+RUN /opt/aqt/bin/aqt install-qt linux desktop "$QT_VERSION" -m qtmultimedia --outputdir /opt/Qt
 
 # Set working directory
 WORKDIR /app
@@ -76,10 +76,10 @@ COPY qt-caster.png /app/build/AppDir/usr/share/icons/hicolor/256x256/apps/
 RUN cp qt-caster.png build/AppDir/usr/bin/icon.png
 
 # Copy Qt libraries
-RUN QT_LIB_DIR=/opt/Qt/6.5.0/gcc_64/lib && \
+RUN QT_LIB_DIR=$QT_GCC/lib && \
     mkdir -p build/AppDir/usr/lib build/AppDir/usr/plugins && \
     cp -d ${QT_LIB_DIR}/*.so* build/AppDir/usr/lib/ && \
-    cp -r /opt/Qt/6.5.0/gcc_64/plugins build/AppDir/usr/
+    cp -r $QT_GCC/plugins build/AppDir/usr/
 
 # Set rpath for binaries
 RUN patchelf --set-rpath '$ORIGIN/../lib' build/AppDir/usr/bin/qt-caster
@@ -101,9 +101,13 @@ RUN GST_LAUNCH_PATH=$(which gst-launch-1.0) && \
     cp "$GST_LAUNCH_PATH" build/AppDir/usr/bin/ && \
     patchelf --set-rpath '$ORIGIN/../lib' build/AppDir/usr/bin/gst-launch-1.0
 
-# Remove Quick3D libraries and plugins to avoid missing dependency
+# Remove Quick3D libraries and plugins to avoid missing dependency, and the
+# SQL drivers (unused; newer Qt ships Oracle/ODBC ones whose client libraries
+# aren't installed, and linuxdeploy-plugin-qt would otherwise pull them in from
+# the Qt install and fail)
 RUN rm -rf build/AppDir/usr/lib/libQt6Quick3D* && \
-    rm -rf build/AppDir/usr/plugins/quick3d
+    rm -rf build/AppDir/usr/plugins/quick3d build/AppDir/usr/plugins/sqldrivers && \
+    rm -rf "$QT_GCC/plugins/sqldrivers"
 
 # Create AppRun wrapper that sets environment variables
 RUN cat > build/AppDir/AppRun << 'EOF'
