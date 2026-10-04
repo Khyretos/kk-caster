@@ -1,5 +1,5 @@
 # Use the official Qt6 base image
-FROM stateoftheartio/qt6:6.5-gcc-aqt AS builder
+FROM stateoftheartio/qt6:6.10-gcc-aqt AS builder
 
 # Switch to root to install system dependencies
 USER root
