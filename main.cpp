@@ -26,6 +26,7 @@
 #include <QMessageBox>
 #include <QPixmap>
 #include <QProcess>
+#include "child_guard.h"
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QSpinBox>
@@ -1044,6 +1045,7 @@ void StreamManager::createVideoStream() {
   qDebug() << "🚀 Launching worker:" << workerPath;
   qDebug() << "📄 Config:" << configStr;
 
+  tieToParent(worker);
   worker->start(workerPath, QStringList() << configStr);
 
   connect(worker, &QProcess::readyReadStandardOutput, this,
@@ -1098,6 +1100,7 @@ void StreamManager::createAudioStream() {
   qDebug() << "🚀 Launching worker:" << workerPath;
   qDebug() << "📄 Config:" << configStr;
 
+  tieToParent(worker);
   worker->start(workerPath, QStringList() << configStr);
 
   connect(worker, &QProcess::readyReadStandardOutput, this,
@@ -1423,6 +1426,7 @@ void StreamManager::loadSavedStreams() {
       QString configStr =
           QJsonDocument(configJson).toJson(QJsonDocument::Compact);
 
+      tieToParent(worker);
       worker->start(workerPath, QStringList() << configStr);
       connect(worker, &QProcess::readyReadStandardOutput, this,
               &StreamManager::onWorkerOutput);
@@ -1452,6 +1456,7 @@ void StreamManager::loadSavedStreams() {
       QString configStr =
           QJsonDocument(configJson).toJson(QJsonDocument::Compact);
 
+      tieToParent(worker);
       worker->start(workerPath, QStringList() << configStr);
       connect(worker, &QProcess::readyReadStandardOutput, this,
               &StreamManager::onWorkerOutput);
@@ -1538,6 +1543,7 @@ void StreamManager::editStream() {
     configJson["type"] = "video";
     QString configStr =
         QJsonDocument(configJson).toJson(QJsonDocument::Compact);
+    tieToParent(worker);
     worker->start(workerPath, QStringList() << configStr);
 
     connect(worker, &QProcess::readyReadStandardOutput, this,
@@ -1586,6 +1592,7 @@ void StreamManager::editStream() {
     configJson["type"] = "audio";
     QString configStr =
         QJsonDocument(configJson).toJson(QJsonDocument::Compact);
+    tieToParent(worker);
     worker->start(workerPath, QStringList() << configStr);
 
     connect(worker, &QProcess::readyReadStandardOutput, this,
