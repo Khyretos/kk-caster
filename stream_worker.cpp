@@ -14,6 +14,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QProcess>
+#include "child_guard.h"
 #include <QSet>
 #include <QTimer>
 #include <csignal>
@@ -204,6 +205,7 @@ private:
   void setupSignalHandlers();
   int createVirtualSink(const QString &sinkName);
   void removeVirtualSink();
+  void unloadStaleSinks(const QString &name);
 
   QJsonObject config;
   QString streamType;
@@ -387,6 +389,7 @@ void StreamWorker::launchGStreamerVideo(const QString &nodeId) {
     QApplication::exit(1);
   });
 
+  tieToParent(gstProcess);
   gstProcess->start("gst-launch-1.0", args);
 }
 
@@ -415,6 +418,10 @@ int StreamWorker::createVirtualSink(const QString &sinkName) {
   QString sourceProps = "node.description='" + name +
                         " Monitor', media.class=Audio/Source/Virtual";
 
+  // A null sink is a server-side module: it outlives a killed worker. Drop any
+  // leftover with the same name first so a restart never makes a duplicate.
+  unloadStaleSinks(name);
+
   QProcess pactl;
   pactl.start("pactl", QStringList() << "load-module" << "module-null-sink"
                                      << "sink_name=" + name
@@ -434,6 +441,27 @@ int StreamWorker::createVirtualSink(const QString &sinkName) {
   }
   qWarning() << "Failed to parse module index from pactl output:" << output;
   return -1;
+}
+
+void StreamWorker::unloadStaleSinks(const QString &name) {
+  QProcess list;
+  list.start("pactl", QStringList() << "list" << "short" << "modules");
+  if (!list.waitForStarted() || !list.waitForFinished())
+    return;
+  const QString needle = "sink_name=" + name;
+  for (const QString &line :
+       QString::fromUtf8(list.readAllStandardOutput()).split('\n')) {
+    const QStringList cols = line.split('\t');
+    if (cols.size() < 3 || cols[1] != "module-null-sink")
+      continue;
+    const QStringList args = cols[2].split(' ', Qt::SkipEmptyParts);
+    if (!args.contains(needle))
+      continue;
+    QProcess unload;
+    unload.start("pactl", QStringList() << "unload-module" << cols[0]);
+    unload.waitForFinished(3000);
+    qDebug() << "🧹 Removed leftover virtual sink" << name << "module" << cols[0];
+  }
 }
 
 void StreamWorker::removeVirtualSink() {
@@ -591,6 +619,7 @@ void StreamWorker::startIncomingAudioStream() {
     QApplication::exit(1);
   });
 
+  tieToParent(gstProcess);
   gstProcess->start("gst-launch-1.0", args);
 
   if (createVirtual) {
@@ -683,6 +712,7 @@ void StreamWorker::startPulseAudioStream() {
     QApplication::exit(1);
   });
 
+  tieToParent(gstProcess);
   gstProcess->start("gst-launch-1.0", args);
 }
 
