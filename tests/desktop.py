@@ -49,15 +49,18 @@ class Desktop:
     def show_bar(self):  # bars often start later than programs
         self.own("org.kde.StatusNotifierWatcher")
 
-    def start_screen(self):
-        """A made-up screen: a PipeWire node that moves."""
+    def start_screen(self, width=1280, height=720, pixels_too=False):
+        """A made-up screen: a PipeWire node that moves. Most desktops say nothing about the shape of a pixel, pixels_too does."""
+        # These tools belong to the system, so they must not get the libraries under test
+        ours = ("LD_LIBRARY_PATH", "SPA_PLUGIN_DIR", "PIPEWIRE_MODULE_DIR", "PIPEWIRE_CONFIG_DIR")
+        system = {k: v for k, v in os.environ.items() if k not in ours and not k.startswith("GST_")}
+        picture = "video/x-raw,format=BGRx,width=%d,height=%d,framerate=30/1" % (width, height) + (",pixel-aspect-ratio=1/1" if pixels_too else "")
         self.screen = subprocess.Popen(
-            ["gst-launch-1.0", "-q", "videotestsrc", "is-live=true", "!", "video/x-raw,format=BGRx,width=1280,height=720,framerate=30/1", "!",
-             "pipewiresink", "mode=provide", "stream-properties=props,node.name=KKFakeScreen,media.class=Video/Source"])
-        # The tool belongs to the system, so it must not get the libraries under test
-        system = {k: v for k, v in os.environ.items() if k not in ("LD_LIBRARY_PATH", "SPA_PLUGIN_DIR", "PIPEWIRE_MODULE_DIR", "PIPEWIRE_CONFIG_DIR")}
+            ["/usr/bin/gst-launch-1.0", "-q", "videotestsrc", "is-live=true", "!", picture, "!",
+             "capssetter", "replace=true", "caps=" + picture, "!",
+             "pipewiresink", "mode=provide", "stream-properties=props,node.name=KKFakeScreen,media.class=Video/Source"], env=system)
         for _ in range(50):
-            out = subprocess.run(["pw-cli", "ls", "Node"], capture_output=True, text=True, env=system).stdout
+            out = subprocess.run(["/usr/bin/pw-cli", "ls", "Node"], capture_output=True, text=True, env=system).stdout
             number = 0
             for line in out.splitlines():
                 if line.strip().startswith("id "):

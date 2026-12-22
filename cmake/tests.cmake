@@ -35,7 +35,7 @@ endforeach()
 
 if(KK_SESSION_TESTS)
   add_test(NAME other-systems COMMAND other_test)
-  foreach(part tray permission crash options)
+  foreach(part tray permission original crash options)
     add_test(NAME program-${part} COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/tests/program_test.py $<TARGET_FILE:kk-caster> ${part})
     set_tests_properties(program-${part} PROPERTIES RUN_SERIAL ON TIMEOUT 180)  # there is one tray
   endforeach()

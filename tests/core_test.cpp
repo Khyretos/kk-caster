@@ -108,6 +108,7 @@ static void encoderOrder() {
   CHECK(contains(p[0].description, "config-interval=-1"));
 #if defined(__linux__)
   p = plansFor(c, s, only(" vah264enc vapostproc x264enc "));
+  for (const auto& plan : p) CHECK(contains(plan.description, "video/x-raw(ANY),pixel-aspect-ratio=1/1"));  // see screenSource
   CHECK(p.size() == 3 && p[0].hardware && contains(p[0].description, "VAMemory") && p[1].hardware && !p[2].hardware);
   c.encoder = "x264";
   CHECK(plansFor(c, s, only(" vah264enc vapostproc x264enc ")).size() == 1);

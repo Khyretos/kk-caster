@@ -34,7 +34,9 @@ std::string screenSource(const StreamConfig& c, const ScreenSource& s, const Has
     case ScreenSource::Type::PipeWire:
       // A still screen sends nothing. Stream repeats the last picture then, see Tap::keep.
       return "pipewiresrc name=src do-timestamp=true path=" + num(s.node) +
-             (s.fd >= 0 ? " fd=" + num(s.fd) : "");
+             (s.fd >= 0 ? " fd=" + num(s.fd) : "") +
+             // Most desktops leave out the shape of a pixel. Left open it becomes 1/2147483647, and no size can be worked out from that.
+             " ! capsfilter caps=\"video/x-raw(ANY),pixel-aspect-ratio=1/1\"";
     case ScreenSource::Type::X11:
       return "ximagesrc name=src use-damage=false show-pointer=" + cursor + " screen-num=" + num(c.screenIndex) +
              " ! video/x-raw,framerate=" + num(c.fps) + "/1";

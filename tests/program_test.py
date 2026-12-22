@@ -4,10 +4,12 @@
 import atexit
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 from desktop import Desktop
@@ -141,6 +143,38 @@ def permission():
     check(a.end() == 0, "a normal end")
 
 
+def arriving(port):
+    """The size of the picture that arrives on a port."""
+    p = subprocess.Popen(["gst-launch-1.0", "-v", "udpsrc", "port=%d" % port, "caps=application/x-rtp,media=video,clock-rate=90000,encoding-name=H264", "!",
+                          "rtph264depay", "!", "h264parse", "!", "fakesink", "name=end"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+    stop = threading.Timer(10, p.kill)
+    stop.start()
+    size = None
+    for line in p.stdout:
+        size = re.search(r"width=\(int\)(\d+), height=\(int\)(\d+)", line)
+        if size:
+            break
+    stop.cancel()
+    p.kill()
+    return size and tuple(int(n) for n in size.groups())
+
+
+def original():
+    desk.show_bar()
+    for width, height in ((1920, 1080), (1366, 767), (1003, 777)):  # a whole screen, and windows
+        for encoder in ("x264", "auto"):
+            desk.start_screen(width, height, pixels_too=encoder == "auto")
+            a = Program([screen(width=0, height=0, encoder=encoder)])
+            what = "%dx%d in its original size, encoder %s" % (width, height, encoder)
+            check(a.ready() and wait(lambda: desk.tooltip() == "1 stream is live") and not a.said("error"), what)
+            size = arriving(5810)
+            # The encoders only take even sizes, and the picture keeps its shape
+            check(size and all(n % 2 == 0 and 0 <= want - n <= 3 for n, want in zip(size, (width, height))), "and that is the size that arrives: %s" % (size,))
+            check(a.end() == 0, "a normal end")
+            desk.screen.kill()
+            desk.screen.wait()
+
+
 def crash():
     desk.show_bar()
     a = Program([{"id": "a", "kind": "receive-screen", "name": "In", "port": 5820, "autoStart": True}])
@@ -181,7 +215,7 @@ def options():
 from gi.repository import GLib  # noqa: E402
 
 desk_variant = GLib.Variant
-tests = {"tray": tray, "permission": permission, "crash": crash, "options": options}
+tests = {"tray": tray, "permission": permission, "original": original, "crash": crash, "options": options}
 for name in sys.argv[2:] or tests:
     tests[name]()
 print(f"{failures} failed" if failures else "all passed")
