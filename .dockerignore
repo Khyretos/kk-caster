@@ -1,0 +1,6 @@
+.git
+.worktrees
+.cache
+build*
+dist
+docs

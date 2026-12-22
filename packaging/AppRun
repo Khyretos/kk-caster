@@ -1,0 +1,25 @@
+#!/bin/sh
+here=$(dirname "$(readlink -f "$0")")
+app=$here/usr/bin
+
+# Libraries that belong to this computer's drivers and sound server come from the computer itself.
+# Ours are only used for those it doesn't have.
+known=$( (ldconfig -p || /sbin/ldconfig -p) 2>/dev/null)
+extra=
+for dir in "$app"/host-first/*/; do
+  name=$(basename "$dir")
+  case $known in
+    *"$name ("*x86-64*) ;;
+    *) extra=$extra:${dir%/} ;;
+  esac
+done
+if [ -n "$extra" ]; then
+  export LD_LIBRARY_PATH="${LD_LIBRARY_PATH:-}$extra"
+fi
+
+# Gnome doesn't draw title bars for Wayland windows; through X11 it does. Recording the screen isn't affected.
+case ${XDG_CURRENT_DESKTOP:-} in
+  *GNOME*) [ -n "${DISPLAY:-}" ] && export SDL_VIDEO_DRIVER="${SDL_VIDEO_DRIVER:-x11}" ;;
+esac
+
+exec "$app/kk-caster" "$@"

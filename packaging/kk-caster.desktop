@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=KK Caster
+GenericName=Screen and sound streaming
+Comment=Send your screen and sound to another computer
+Exec=kk-caster
+Icon=kk-caster
+Terminal=false
+Categories=AudioVideo;Audio;Video;Network;
+Keywords=stream;screen;cast;microphone;rtp;pipewire;
+StartupWMClass=kk-caster

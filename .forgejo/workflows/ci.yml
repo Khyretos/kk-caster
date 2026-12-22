@@ -1,4 +1,4 @@
-# Builds both binaries (qt-caster, qt-caster-worker) with CMake on the same Qt 6.10 base image as the AppImage.
+# Builds the Linux and Windows downloads from one Ubuntu image, and runs the tests.
 name: ci
 on:
   push:
@@ -9,29 +9,33 @@ jobs:
   build:
     runs-on: ubuntu-latest
     container:
-      image: stateoftheartio/qt6:6.10-gcc-aqt
-      options: --user root
-    timeout-minutes: 30
+      image: ubuntu:24.04
+    timeout-minutes: 45
+    strategy:
+      matrix:
+        system: [linux, windows]
     steps:
-      - name: Install build dependencies
-        run: |
-          apt-get update
-          apt-get install -y --no-install-recommends git ca-certificates cmake make g++ pkg-config python3-venv \
-            libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libpulse-dev libxkbcommon-dev
-      # The Qt image has no node, which the checkout action needs, so fetch the commit with git.
+      # The image has no node, which the checkout action needs, so fetch the commit with git.
       - name: Check out
         run: |
+          apt-get update
+          apt-get install -y --no-install-recommends git ca-certificates
           git init -q .
           git fetch -q --depth 1 "${{ github.server_url }}/${{ github.repository }}.git" "${{ github.sha }}"
           git checkout -q FETCH_HEAD
-      - name: Add Qt Multimedia
+      - name: Install build tools
+        run: xargs -a packaging/ubuntu-packages.txt apt-get install -y --no-install-recommends
+      - name: Build and test
+        if: matrix.system == 'linux'
         run: |
-          python3 -m venv /opt/aqt
-          /opt/aqt/bin/pip install --no-cache-dir aqtinstall
-          /opt/aqt/bin/aqt install-qt linux desktop "$QT_VERSION" -m qtmultimedia --outputdir /opt/Qt
-      - name: Build
+          cmake -S . -B build -G Ninja
+          cmake --build build
+          ctest --test-dir build --output-on-failure
+      - name: Make the AppImage and start it
+        if: matrix.system == 'linux'
         run: |
-          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-          cmake --build build -j"$(nproc)"
-      - name: Check both binaries exist
-        run: test -x build/qt-caster && test -x build/qt-caster-worker
+          tools/build-appimage.sh dist
+          APPIMAGE_EXTRACT_AND_RUN=1 dist/KK-Caster-*-x86_64.AppImage --version
+      - name: Make the Windows zip
+        if: matrix.system == 'windows'
+        run: tools/build-windows.sh dist

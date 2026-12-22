@@ -1,0 +1,30 @@
+# A tag such as v2.0.0 makes the downloads for all systems and a release with them.
+name: release
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: https://code.forgejo.org/actions/checkout@v7
+      - name: Build for Linux, Windows and macOS
+        run: packaging/build.sh linux windows macos
+      - name: Upload the files
+        uses: https://code.forgejo.org/forgejo/upload-artifact@v5
+        with:
+          name: kk-caster
+          path: dist/
+          if-no-files-found: error
+      - name: Make the release
+        if: startsWith(forgejo.ref, 'refs/tags/v')
+        uses: https://code.forgejo.org/actions/forgejo-release@v2
+        with:
+          direction: upload
+          tag: ${{ forgejo.ref_name }}
+          release-dir: dist
+          token: ${{ secrets.GITHUB_TOKEN }}
