@@ -6,4 +6,5 @@ cd "$(dirname "$0")/.."
 for system in "${@:-linux}"; do
   docker build -f packaging/Dockerfile --target "$system" --output dist .
 done
+(cd dist && sha256sum KK-Caster-* >SHA256SUMS)
 ls -l dist

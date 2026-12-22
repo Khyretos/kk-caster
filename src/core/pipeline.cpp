@@ -26,6 +26,7 @@ std::string previewBranch(bool onGpu) {
 
 std::string screenSource(const StreamConfig& c, const ScreenSource& s, const HasElement& has) {
   const std::string cursor = c.showCursor ? "true" : "false";
+  if (c.madeUp) return "videotestsrc name=src is-live=true pattern=ball ! video/x-raw,width=1920,height=1080,framerate=" + num(c.fps) + "/1";
   switch (s.type) {
     case ScreenSource::Type::PipeWire:
       // A still screen sends nothing. Stream repeats the last picture then, see Tap::keep.
@@ -150,7 +151,8 @@ std::vector<Plan> sendScreen(const StreamConfig& c, const ScreenSource& src, con
   return plans;
 }
 
-std::string soundSource() {
+std::string soundSource(bool madeUp) {
+  if (madeUp) return "audiotestsrc name=src is-live=true volume=0.3 ! audio/x-raw,rate=48000,channels=2";
 #if defined(_WIN32)
   return "wasapi2src name=src low-latency=true";
 #elif defined(__APPLE__)
@@ -161,7 +163,8 @@ std::string soundSource() {
 #endif
 }
 
-std::string soundSink(int delayMs) {
+std::string soundSink(int delayMs, bool madeUp) {
+  if (madeUp) return "fakesink name=sink sync=true";
 #if defined(_WIN32)
   (void)delayMs;
   return "wasapi2sink name=sink";
@@ -189,10 +192,10 @@ std::string layout(const StreamConfig& c) {
          (mask ? std::string(",channel-mask=(bitmask)") + mask : std::string());
 }
 
-const char* kLevel = " ! level name=level interval=50000000 post-messages=false";
+const char* kLevel = " ! level name=level interval=66000000 post-messages=false";
 
 Plan sendSound(const StreamConfig& c) {
-  std::string s = soundSource() + " ! queue max-size-time=200000000 leaky=downstream ! audioconvert ! audioresample"
+  std::string s = soundSource(c.madeUp) + " ! queue max-size-time=200000000 leaky=downstream ! audioconvert ! audioresample"
                   " ! " + layout(c) + kLevel;
   if (c.codec == "opus") {
     const char* type = c.opusMode == "voip" ? "voice" : c.opusMode == "lowdelay" ? "restricted-lowdelay" : "generic";
@@ -218,7 +221,7 @@ Plan receiveSound(const StreamConfig& c) {
   s += c.codec == "opus" ? "rtpopusdepay ! opusdec plc=true" : "rtpmp4gdepay ! aacparse ! avdec_aac";
   s += std::string(" ! audioconvert ! audioresample") + kLevel;
   const std::string q = " ! queue max-size-time=500000000 leaky=downstream ! audioconvert ! audioresample ! ";
-  s += q + soundSink(c.outputDelayMs);
+  s += q + soundSink(c.outputDelayMs, c.madeUp);
   return {s, "", false};
 }
 

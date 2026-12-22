@@ -283,6 +283,10 @@ Store loadStore(const std::string& dir, std::string& note) {
     s.streams = std::move(found);
     note = s.streams.size() == 1 ? "Your pinned stream from Qt-Caster is here too."
                                  : "Your " + std::to_string(s.streams.size()) + " pinned streams from Qt-Caster are here too.";
+    const auto open = std::count_if(s.streams.begin(), s.streams.end(), [](const StreamConfig& c) {
+      return c.kind == Kind::SendSound && c.device.empty() && !c.virtualDevice;
+    });
+    if (open) note += " " + std::to_string(open) + (open == 1 ? " has" : " have") + " no device chosen, see the card" + (open == 1 ? "." : "s.");
     s.imported = true;
     break;
   }

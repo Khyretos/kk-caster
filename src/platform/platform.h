@@ -43,6 +43,17 @@ struct AudioDevice {
 };
 std::vector<AudioDevice> listAudioDevices(bool inputs);
 
+// What a stream that sends sound should record.
+struct SoundInput {
+  std::string id;       // empty: leave it to the system
+  std::string label;    // for people, may be empty
+  bool missing = false; // a device was chosen, but it isn't there, so this is another one
+  std::string problem;  // for people: why there is nothing to record
+};
+// `chosen` empty: the system's default. Never one of our own virtual microphones, unless it was
+// chosen: what another computer sends would go straight back to it.
+SoundInput pickInput(const std::string& chosen);
+
 bool virtualDevicesSupported();
 // A device made for one stream; it's gone when this object is.
 class VirtualDevice {
@@ -50,6 +61,7 @@ class VirtualDevice {
   virtual ~VirtualDevice() = default;
   // What our own pipeline has to record from or play to. Empty: whatever it normally uses.
   virtual std::string streamDevice() const = 0;
+  virtual bool working() const = 0;  // false: the sound system went away, and the device with it
 };
 struct VirtualDeviceWish {
   std::string name;

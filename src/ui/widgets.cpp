@@ -207,6 +207,8 @@ bool combo(const char* id, const std::vector<std::pair<std::string, std::string>
     ImGui::EndCombo();
   }
   ImGui::PopStyleVar();
+  [[maybe_unused]] ImGuiContext& g = *ImGui::GetCurrentContext();
+  IMGUI_TEST_ENGINE_ITEM_INFO(ImGui::GetID(id), id, 0);  // ImGui forgets this one; only for the tests
   pointer();
   drawIcon(ImGui::GetWindowDrawList(), {p.x + width - px(18), p.y + ImGui::GetFrameHeight() / 2}, icon::chevron_down, 16, look.theme.mark);
   return changed;

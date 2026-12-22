@@ -47,6 +47,9 @@ struct StreamConfig {
   // Network
   int delayMs = 40;      // receive: how long to wait for late packets
   int socketBuffer = 0;  // bytes, 0 = automatic
+
+  // The test mode only, never saved: a made-up picture or tone, and nothing on the speakers
+  bool madeUp = false;
 };
 
 // A colour set the user made, as 0xRRGGBB.

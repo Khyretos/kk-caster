@@ -56,9 +56,13 @@ std::string timeText(double s) {
   else std::snprintf(b, sizeof b, "%ld:%02ld", n / 60, n % 60);
   return b;
 }
+std::string soundFormat(const StreamConfig& c) {
+  const std::string ch = c.channels == 1 ? "mono" : c.channels == 2 ? "stereo" : std::to_string(c.channels) + " channels";
+  return (c.codec == "opus" ? "Opus" : "AAC") + (isSend(c.kind) ? " " + std::to_string(c.audioKbps) + " kbps" : std::string()) + ", " + ch;
+}
 std::string address(const StreamConfig& c) {
   const std::string port = std::to_string(c.port);
-  if (isSend(c.kind)) return "To " + (c.host.empty() ? "nobody yet" : c.host) + ", port " + port;
+  if (isSend(c.kind)) return "To " + (c.host.empty() ? "nobody yet" : c.host) + ", port " + port + (isVideo(c.kind) ? "" : ", " + soundFormat(c));
   return "On port " + port + (c.host.empty() ? "" : " of " + c.host);
 }
 std::string details(const StreamConfig& c, const Stream& s) {
@@ -67,12 +71,16 @@ std::string details(const StreamConfig& c, const Stream& s) {
     const std::string size = c.width ? std::to_string(c.width) + " x " + std::to_string(c.height) : "Original size";
     return size + ", up to " + std::to_string(c.fps) + " fps" + (s.encoderLabel().empty() ? "" : ", " + s.encoderLabel());
   }
-  const std::string ch = c.channels == 1 ? "mono" : c.channels == 2 ? "stereo" : std::to_string(c.channels) + " channels";
-  std::string t = (c.codec == "opus" ? "Opus" : "AAC");
-  if (isSend(c.kind)) t += " " + std::to_string(c.audioKbps) + " kbps";
-  t += ", " + ch;
-  if (c.virtualDevice) t += std::string(isSend(c.kind) ? ", from speaker " : ", as microphone ") + (c.virtualName.empty() ? c.name : c.virtualName);
-  return t;
+  const std::string own = c.virtualName.empty() ? c.name : c.virtualName;
+  if (c.kind == Kind::ReceiveSound) return soundFormat(c) + (c.virtualDevice ? ", as microphone " + own : "");
+  // Sending sound: which device, and whether someone chose it
+  if (c.virtualDevice) return "Records its own speaker " + own;
+  const SoundInput& in = s.input();
+  if (s.running() && !in.label.empty()) {
+    if (in.missing) return "Records " + in.label + ", the chosen one isn't there";
+    return "Records " + in.label + (c.device.empty() ? ", follows the default" : ", chosen");
+  }
+  return c.device.empty() ? "No device chosen, follows the default" : "Records the device you chose";
 }
 
 SDL_Texture* makeGlow(SDL_Renderer* r) {
@@ -712,7 +720,8 @@ void App::viewer() {
   if (c->texture) {
     const float k = std::min((b.x - a.x) / static_cast<float>(c->texW), (b.y - a.y) / static_cast<float>(c->texH));
     const float w = IM_ROUND(c->texW * k), hh = IM_ROUND(c->texH * k), x = IM_ROUND((a.x + b.x - w) / 2), y = IM_ROUND((a.y + b.y - hh) / 2);
-    d->AddImage(reinterpret_cast<ImTextureID>(c->texture), {x, y}, {x + w, y + hh});
+    // Rounded by a pixel nobody sees: without a graphics card SDL leaves a large plain picture black
+    d->AddImageRounded(reinterpret_cast<ImTextureID>(c->texture), {x, y}, {x + w, y + hh}, {0, 0}, {1, 1}, IM_COL32_WHITE, 1);
   } else {
     const std::string t = !s.message().empty() ? s.message() : s.state() == State::Stopped ? "This stream is stopped." : "Waiting for the picture";
     const ImVec2 ts = textSize(t.c_str(), 17);
@@ -970,7 +979,7 @@ void App::editorPicture(float label, float f) {
 void App::editorSound(float label, float f) {
   StreamConfig& c = edit_->c;
   const bool send = isSend(c.kind);
-  std::vector<std::pair<std::string, std::string>> devices{{"", send ? "What the system uses" : "The system's speakers"}};
+  std::vector<std::pair<std::string, std::string>> devices{{"", send ? "Follow the system's default" : "The system's speakers"}};
   bool known = c.device.empty();
   for (auto& d : edit_->devices) devices.emplace_back(d.id, d.label), known |= d.id == c.device;
   if (!known) devices.emplace_back(c.device, c.device + " (not there now)");

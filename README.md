@@ -32,6 +32,7 @@ Version 1 was called Qt-Caster. This is a complete rebuild.
 - **One small program.** No Qt, no helper processes, nothing left behind after a crash, and a stream that crashes it can't do so at every start.
 - **Repairs itself:** a lost connection, a missing sound device or a port in use is explained in plain words and tried again.
 - **Picks the best encoder itself:** NVIDIA, AMD, Intel, Apple, or the processor. You can still choose.
+- **Never sends sound back:** the default microphone is skipped when KK Caster made it itself, and every card shows which device it records.
 - **Late viewers get a picture** within two seconds, also when nothing moves on the screen.
 - **Remembers your screen,** so that Linux doesn't ask again at every start.
 - **Undo** when you remove a stream.
@@ -69,6 +70,17 @@ Used Qt-Caster before? Your pinned streams are taken over the first time. The ol
 | Virtual microphone on Windows or macOS | Those systems only allow it through a driver, such as VB-CABLE or BlackHole. Play the received sound to that device. |
 | Where are my settings? | Linux and macOS: `~/.config/kk-caster`. Windows: `%LOCALAPPDATA%\kk-caster`. The log is there too. |
 
+## Try a connection
+
+One command on each computer shows whether a stream arrives, and how well. No window, no settings, a made-up picture and tone.
+
+```bash
+kk-caster --test receive screen                      # first here
+kk-caster --test send screen --to OTHER-COMPUTER     # then there
+```
+
+`kk-caster` is the file you downloaded. `sound` instead of `screen` tests sound. `--real` uses your real screen and microphone, and `--help` lists the rest. The result is JSON, and the exit code is 0 when it works.
+
 ## Build it
 
 With Docker, for any system: `packaging/build.sh linux windows macos`. The result is in `dist/`.
@@ -83,12 +95,14 @@ tools/build-libraries.sh build-libraries && export PKG_CONFIG_PATH=$PWD/build-li
 cmake -B build -G Ninja && cmake --build build && ctest --test-dir build
 ```
 
+**All tests:** `tools/coverage.sh` runs everything in a small desktop of its own, with sound, tray and screen sharing, and measures how much of our code the tests run. Below 85% it fails, also on every pull request. Not covered there: the parts only Windows or macOS can run.
+
 | Folder | What is in it |
 |---|---|
 | `src/core` | streams, encoders, settings; no window needed |
 | `src/platform` | screens, sound devices and tray, one file per system |
 | `src/ui` | the window |
-| `tests` | settings, and real streams from sender to viewer |
+| `tests` | settings, real streams from sender to viewer, the window, and the whole program |
 | `tools`, `packaging` | the downloads for each system |
 
 ## Credits

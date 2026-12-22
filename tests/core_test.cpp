@@ -8,10 +8,14 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <string>
+#include <vector>
 
 #include "core/config.h"
 #include "core/crash.h"
+#include "core/log.h"
 #include "core/pipeline.h"
 
 using namespace kk;
@@ -120,6 +124,141 @@ static void otherPlayers() {
   CHECK(contains(incomingCaps(c, 97), "payload=97"));
 }
 
+// Every choice in the form has to end up in the pipeline, for each kind of encoder.
+static void everyChoiceCounts() {
+  StreamConfig c = defaults(Kind::SendScreen);
+  c.host = "x", c.videoKbps = 7000, c.fps = 50, c.quality = 33;
+  auto text = [&](const char* element) {
+    const auto p = plansFor(c, {}, [&](const char* e) { return std::string(e) == element; });
+    return p.empty() ? std::string() : p[0].description;
+  };
+#if defined(_WIN32)
+  const std::vector<const char*> encoders{"nvh264enc", "amfh264enc", "qsvh264enc", "mfh264enc", "openh264enc", "x264enc"};
+#elif defined(__APPLE__)
+  const std::vector<const char*> encoders{"vtenc_h264_hw", "openh264enc", "x264enc"};
+#else
+  const std::vector<const char*> encoders{"nvh264enc", "vah264enc", "vah264lpenc", "qsvh264enc", "openh264enc", "x264enc"};
+#endif
+  for (const char* e : encoders) {
+    c.rateControl = "cbr";
+    CHECK(contains(text(e), std::string(e) + " name=venc") && contains(text(e), "bitrate=7000") && contains(text(e), "=100"));  // a key frame every 2 seconds
+    c.rateControl = "cqp";
+    const std::string s = e;
+    if (s != "openh264enc" && s != "mfh264enc" && s != "vtenc_h264_hw") CHECK(contains(text(e), "=33") && !contains(text(e), "bitrate="));
+  }
+  CHECK(contains(text("openh264enc"), "profile=baseline"));
+
+  ScreenSource s;
+  c.showCursor = false, c.screenIndex = 2;
+  auto from = [&](ScreenSource::Type t, const std::function<bool(const char*)>& has) { return s.type = t, plansFor(c, s, has)[0].description; };
+  auto all = [](const char* e) { return std::string(e) == "x264enc" || std::string(e) == "d3d11screencapturesrc"; };
+  auto old = [](const char* e) { return std::string(e) == "x264enc"; };
+  CHECK(contains(from(ScreenSource::Type::X11, all), "ximagesrc name=src use-damage=false show-pointer=false screen-num=2"));
+  CHECK(contains(from(ScreenSource::Type::Windows, all), "d3d11screencapturesrc") && contains(from(ScreenSource::Type::Windows, all), "monitor-index=2 show-cursor=false"));
+  CHECK(contains(from(ScreenSource::Type::Windows, old), "gdiscreencapsrc name=src cursor=false monitor=2"));
+  CHECK(contains(from(ScreenSource::Type::Mac, all), "avfvideosrc name=src capture-screen=true capture-screen-cursor=false device-index=2"));
+
+  const auto choices = availableEncoders([](const char* e) { return std::string(e) == "x264enc" || std::string(e) == "openh264enc"; });
+  CHECK(choices.size() == 2 && std::string(choices[0].id) == "auto" && std::string(choices[1].id) == "x264");  // both do the same job
+}
+
+static void surroundSound() {
+  StreamConfig c = defaults(Kind::SendSound);
+  c.host = "x";
+  const std::pair<int, const char*> layouts[] = {{3, "0x7"}, {4, "0x33"}, {5, "0x37"}, {6, "0x3f"}, {8, "0xc3f"}};
+  for (auto& [n, mask] : layouts) {
+    c.channels = n;
+    CHECK(contains(plansFor(c, {})[0].description, "channels=" + std::to_string(n) + ",rate=48000,channel-mask=(bitmask)" + mask + " "));
+    CHECK(contains(incomingCaps(c, -1), "MULTIOPUS") && contains(incomingCaps(c, -1), "encoding-params=(string)" + std::to_string(n)));
+  }
+  c.codec = "aac";
+  const std::pair<std::pair<int, int>, const char*> configs[] = {{{48000, 2}, "1190"}, {{44100, 2}, "1210"}, {{96000, 1}, "1008"}, {{48000, 8}, "11b8"}};
+  for (auto& [what, config] : configs) {
+    c.sampleRate = what.first, c.channels = what.second;
+    CHECK(contains(incomingCaps(c, 96), std::string("config=(string)") + config) && contains(sdpFor(c), std::string("config=") + config));
+  }
+  c = defaults(Kind::SendScreen);
+  c.host = "fe80::1";
+  CHECK(contains(sdpFor(c), "IN IP6 ::") && contains(sdpFor(c), "m=video 5010 RTP/AVP 96"));
+  for (const char* mode : {"voip", "lowdelay"}) {
+    c = defaults(Kind::SendSound), c.host = "x", c.opusMode = mode;
+    CHECK(contains(plansFor(c, {})[0].description, std::string(mode) == "voip" ? "audio-type=voice" : "frame-size=10 audio-type=restricted-lowdelay"));
+  }
+}
+
+struct Folder {
+  Folder() {
+    gchar* d = g_dir_make_tmp("kk-caster-XXXXXX", nullptr);
+    path = d;
+    g_free(d);
+  }
+  ~Folder() {
+    std::error_code none;
+    std::filesystem::remove_all(path, none);
+  }
+  void write(const std::string& name, const std::string& text) const {
+    std::filesystem::create_directories(std::filesystem::path(path + "/" + name).parent_path());
+    std::ofstream(path + "/" + name) << text;
+  }
+  std::string read(const std::string& name) const {
+    std::ifstream f(path + "/" + name);
+    return {std::istreambuf_iterator<char>(f), {}};
+  }
+  std::string path;
+};
+
+static void firstStart(const std::string& home) {
+  Folder f;
+  std::string note;
+  CHECK(loadStore(f.path, note).streams.empty() && note.empty());  // nothing to take over
+
+  // Two that send sound: one with a device, one without. The one without is pointed out.
+  std::filesystem::create_directories(home + "/Qt-Caster");
+  std::ofstream(home + "/Qt-Caster/saved-streams.json") << R"({
+    "A":{"type":"Audio","config":{"direction":"outgoing","host":"192.0.2.10","port":5002}},
+    "B":{"type":"Audio","config":{"direction":"outgoing","host":"192.0.2.10","port":5003,"sinkDevice":"mic"}},
+    "C":{"type":"Audio","config":{"direction":"incoming","port":5001}}})";
+  Store s = loadStore(f.path, note);
+  CHECK(s.imported && s.streams.size() == 3 && contains(note, "Your 3 pinned streams") && contains(note, "1 has no device chosen"));
+  CHECK(saveStore(f.path, s));
+  note.clear();
+  s = loadStore(f.path, note);
+  CHECK(!s.imported && s.streams.size() == 3 && note.empty());  // only once
+
+  f.write("streams.json", "{ broken");
+  s = loadStore(f.path, note);
+  CHECK(s.streams.empty() && contains(note, "damaged") && f.read("streams.damaged.json") == "{ broken");
+  CHECK(!saveStore("/dev/null/nowhere", s));
+
+  g_setenv("KK_CASTER_CONFIG_DIR", "/somewhere", TRUE);
+  CHECK(configDir() == "/somewhere");
+  g_unsetenv("KK_CASTER_CONFIG_DIR");
+  CHECK(contains(configDir(), "kk-caster"));
+}
+
+static void logStaysSmall() {
+  Folder f;
+  logOpen(f.path);
+  CHECK(contains(logPath(), "kk-caster.log"));
+  logf("hello %d", 42);
+  CHECK(contains(f.read("kk-caster.log"), " hello 42\n"));
+  const std::string line(4000, 'x');
+  for (int i = 0; i < 300; ++i) logf("%s", line.c_str());
+  CHECK(std::filesystem::exists(f.path + "/kk-caster.log.1") && std::filesystem::file_size(f.path + "/kk-caster.log") < (1u << 20));
+}
+
+static void impossibleSettings() {
+  auto is = [](StreamConfig c) { return problemWith(c); };
+  StreamConfig c = defaults(Kind::ReceiveSound);
+  c.port = 70000;
+  CHECK(!is(c).empty());
+  c = defaults(Kind::SendScreen);
+  c.fps = 100000, c.videoKbps = 1, c.quality = 99, c.width = 5, c.height = 5, c.speedPreset = "x ! y", c.tune = "?", c.profile = "?", c.rateControl = "?", c.encoder = "?";
+  clamp(c);
+  CHECK(c.fps <= 240 && c.videoKbps >= 100 && c.quality <= 51 && c.width >= 16);
+  CHECK(c.speedPreset == "ultrafast" && c.tune == "zerolatency" && c.profile == "high" && c.rateControl == "cbr" && c.encoder == "auto");
+}
+
 #ifndef _WIN32
 static void crashIsRemembered() {
   gchar* dir = g_dir_make_tmp("kk-caster-XXXXXX", nullptr);
@@ -146,12 +285,19 @@ int main() {
 #ifndef _WIN32
   crashIsRemembered();
 #endif
+  Folder home;  // instead of the settings of whoever runs this
+  g_setenv("XDG_CONFIG_HOME", home.path.c_str(), TRUE);
+  firstStart(home.path);
+  everyChoiceCounts();
+  surroundSound();
+  impossibleSettings();
   settingsSurviveSaving();
   damagedSettings();
   takesOverQtCaster();
   addresses();
   encoderOrder();
   otherPlayers();
+  logStaysSmall();
   std::printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
   return failures != 0;
 }

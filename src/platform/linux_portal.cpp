@@ -297,7 +297,7 @@ std::unique_ptr<ScreenRequest> askForScreen(const StreamConfig& c, std::function
     }
     done(std::move(a));
   };
-  if (const char* t = g_getenv("KK_CASTER_TEST_SCREEN"); t && *t) {  // a moving test picture, for trying things out
+  if (const char* t = g_getenv("KK_CASTER_TEST_SCREEN"); c.madeUp || (t && *t)) {  // a moving test picture, for trying things out
     ScreenAnswer a;
     a.grant = std::make_unique<TestGrant>();
     s->finish(std::move(a));

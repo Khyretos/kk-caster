@@ -15,10 +15,11 @@ foreach(size 16 22 24 32 48 64 128)
   kk_embed(assets/icons/${size}.png icon_${size})
 endforeach()
 
-add_executable(kk-caster WIN32 MACOSX_BUNDLE src/main.cpp src/ui/app.cpp src/ui/theme.cpp src/ui/widgets.cpp ${KK_EMBEDDED}
+set(KK_WINDOW_SOURCES src/ui/app.cpp src/ui/theme.cpp src/ui/widgets.cpp ${KK_EMBEDDED}
   ${imgui_SOURCE_DIR}/imgui.cpp ${imgui_SOURCE_DIR}/imgui_draw.cpp ${imgui_SOURCE_DIR}/imgui_tables.cpp ${imgui_SOURCE_DIR}/imgui_widgets.cpp
   ${imgui_SOURCE_DIR}/misc/cpp/imgui_stdlib.cpp
   ${imgui_SOURCE_DIR}/backends/imgui_impl_sdl3.cpp ${imgui_SOURCE_DIR}/backends/imgui_impl_sdlrenderer3.cpp)
+add_executable(kk-caster WIN32 MACOSX_BUNDLE src/main.cpp ${KK_WINDOW_SOURCES})
 if(WIN32 OR APPLE)
   target_sources(kk-caster PRIVATE src/platform/other_tray.cpp)
   set_target_properties(kk-caster PROPERTIES MACOSX_BUNDLE_INFO_PLIST ${CMAKE_CURRENT_SOURCE_DIR}/packaging/Info.plist.in MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION})
@@ -31,9 +32,17 @@ if(WIN32 OR APPLE)
 else()
   target_sources(kk-caster PRIVATE src/platform/linux_tray.cpp)
 endif()
-target_include_directories(kk-caster PRIVATE ${KK_EMBED_DIR} ${imgui_SOURCE_DIR} ${imgui_SOURCE_DIR}/backends)
-target_compile_definitions(kk-caster PRIVATE KK_VERSION="${PROJECT_VERSION}" IMGUI_DISABLE_DEMO_WINDOWS IMGUI_DISABLE_DEBUG_TOOLS IMGUI_DISABLE_OBSOLETE_FUNCTIONS)
-target_link_libraries(kk-caster PRIVATE kk-core SDL3::SDL3)
+set(KK_IMGUI_SOURCES ${KK_WINDOW_SOURCES})
+list(FILTER KK_IMGUI_SOURCES INCLUDE REGEX "imgui.*cpp$")
+if(KK_COVERAGE)  # only our own code is counted, and the rest stays fast
+  set_source_files_properties(${KK_IMGUI_SOURCES} PROPERTIES COMPILE_OPTIONS "-O2;-fno-profile-arcs;-fno-test-coverage")
+endif()
+function(kk_window_target target)
+  target_include_directories(${target} PRIVATE ${KK_EMBED_DIR} ${imgui_SOURCE_DIR} ${imgui_SOURCE_DIR}/backends)
+  target_compile_definitions(${target} PRIVATE KK_VERSION="${PROJECT_VERSION}" IMGUI_DISABLE_DEMO_WINDOWS IMGUI_DISABLE_DEBUG_TOOLS IMGUI_DISABLE_OBSOLETE_FUNCTIONS)
+  target_link_libraries(${target} PRIVATE kk-core SDL3::SDL3)
+endfunction()
+kk_window_target(kk-caster)
 if(NOT MSVC)
   set_source_files_properties(src/main.cpp src/ui/app.cpp src/ui/theme.cpp src/ui/widgets.cpp src/platform/linux_tray.cpp PROPERTIES COMPILE_OPTIONS "-Wall;-Wextra")
 endif()

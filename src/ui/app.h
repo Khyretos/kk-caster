@@ -28,6 +28,8 @@ class App {
   void setShown(bool shown);
   void draw(float scale);
   bool animating() const;  // something moves by itself
+  // Seconds between two pictures of the window when nobody touches it.
+  double pace(bool focused) const { return !viewing_.empty() ? 1.0 / 60 : focused ? 1.0 / 15 : 1.0 / 10; }
   bool anyRunning() const;
   void themeChanged() { themed_ = false; }
 

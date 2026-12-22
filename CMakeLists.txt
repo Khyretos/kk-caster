@@ -10,7 +10,8 @@ endif()
 
 option(KK_SYSTEM_SDL "Use the SDL3 of the system instead of building it" OFF)
 option(KK_TESTS "Build the tests" ON)
-option(KK_SOUND_TESTS "Also test sound; needs a running sound server with a sink called kktest" OFF)
+option(KK_SESSION_TESTS "Also test sound, the tray and the whole program; run ctest inside tests/session.sh" OFF)
+option(KK_COVERAGE "Count which lines the tests run, see tools/coverage.sh" OFF)
 
 # ---- Libraries: fixed versions, checked by hash -------------------------------
 include(FetchContent)
@@ -35,8 +36,13 @@ find_package(PkgConfig REQUIRED)
 # Older versions crash on screens and graphics cards. tools/build-libraries.sh makes the right one.
 pkg_check_modules(GST REQUIRED IMPORTED_TARGET gstreamer-1.0>=1.28 gstreamer-app-1.0 gstreamer-video-1.0 glib-2.0)
 
+if(KK_COVERAGE)
+  add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:--coverage;-O0;-fprofile-update=atomic>")
+  add_link_options(--coverage)
+endif()
+
 # ---- Streaming, without a window ----------------------------------------------
-add_library(kk-core STATIC src/core/config.cpp src/core/crash.cpp src/core/log.cpp src/core/pipeline.cpp src/core/stream.cpp src/platform/post.cpp)
+add_library(kk-core STATIC src/core/check.cpp src/core/config.cpp src/core/crash.cpp src/core/log.cpp src/core/pipeline.cpp src/core/stream.cpp src/platform/post.cpp)
 target_include_directories(kk-core PUBLIC src)
 target_link_libraries(kk-core PUBLIC PkgConfig::GST nlohmann_json::nlohmann_json)
 if(WIN32 OR APPLE)
@@ -54,19 +60,4 @@ endif()
 # ---- The app ---------------------------------------------------------------------
 include(cmake/app.cmake)
 
-if(KK_TESTS)
-  enable_testing()
-  add_executable(core_test tests/core_test.cpp)
-  target_link_libraries(core_test kk-core)
-  add_test(NAME core COMMAND core_test)
-  add_executable(stream_test tests/stream_test.cpp)
-  target_link_libraries(stream_test kk-core)
-  foreach(group trouble screen-high screen-baseline screen-auto)
-    add_test(NAME ${group} COMMAND stream_test ${group})
-  endforeach()
-  if(KK_SOUND_TESTS)
-    foreach(group opus opus-surround aac)
-      add_test(NAME ${group} COMMAND stream_test ${group})
-    endforeach()
-  endif()
-endif()
+include(cmake/tests.cmake)

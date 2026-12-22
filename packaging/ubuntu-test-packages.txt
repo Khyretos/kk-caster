@@ -1,0 +1,7 @@
+dbus
+gcovr
+pipewire
+pipewire-pulse
+pulseaudio-utils
+python3-gi
+wireplumber

@@ -81,6 +81,36 @@ std::vector<AudioDevice> listAudioDevices(bool inputs) {
   return out;
 }
 
+// The system follows its default by itself here; this only finds the name for people.
+SoundInput pickInput(const std::string& chosen) {
+  SoundInput r{chosen, "", false, ""};
+  if (!chosen.empty()) {
+    for (auto& d : listAudioDevices(true))
+      if (d.id == chosen) r.label = d.label;
+    return r;
+  }
+  GstDeviceMonitor* m = gst_device_monitor_new();
+  gst_device_monitor_add_filter(m, "Audio/Source", nullptr);
+  GList* all = gst_device_monitor_get_devices(m);
+  for (GList* l = all; l; l = l->next) {
+    GstStructure* s = gst_device_get_properties(GST_DEVICE(l->data));
+    if (!s) continue;
+    gboolean isDefault = FALSE, playback = FALSE;
+    gst_structure_get_boolean(s, "wasapi2.device.loopback", &playback);
+    gst_structure_get_boolean(s, "device.default", &isDefault) || gst_structure_get_boolean(s, "is-default", &isDefault);
+    if (isDefault && !playback) {
+      gchar* shown = gst_device_get_display_name(GST_DEVICE(l->data));
+      const char* actual = gst_structure_get_string(s, "device.actual-name");  // Windows calls the entry itself "Default ..."
+      if (actual || r.label.empty()) r.label = actual ? actual : shown ? shown : "";
+      g_free(shown);
+    }
+    gst_structure_free(s);
+  }
+  g_list_free_full(all, gst_object_unref);
+  gst_object_unref(m);
+  return r;
+}
+
 bool virtualDevicesSupported() { return false; }
 std::unique_ptr<VirtualDevice> makeVirtualDevice(const VirtualDeviceWish&, std::string& error) {
   error = "This system can't make virtual sound devices. Turn it off in the stream's settings.";

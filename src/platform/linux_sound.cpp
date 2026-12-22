@@ -1,5 +1,6 @@
 // Sound devices on Linux, directly in PipeWire. The devices and links belong to our connection, so
 // they are gone the moment the app is, even after a crash.
+#include <pipewire/extensions/metadata.h>
 #include <pipewire/pipewire.h>
 #include <spa/utils/dict.h>
 #include <spa/utils/result.h>
@@ -8,6 +9,8 @@
 #include <cctype>
 #include <cstring>
 #include <map>
+#include <mutex>
+#include <nlohmann/json.hpp>
 #include <set>
 
 #include "core/log.h"
@@ -19,6 +22,7 @@ namespace {
 struct Node {
   std::string name, label, mediaClass;
   int pid = 0;
+  int priority = 0;
 };
 struct Port {
   uint32_t node = 0;
@@ -90,6 +94,32 @@ class Graph {
   std::map<uint32_t, Node> nodes;
   std::map<uint32_t, Port> ports;
 
+  // The name of the source, or of the speaker whose sound is recorded. Asked anew every time:
+  // older versions of PipeWire don't tell everyone about a change. Call with the lock held.
+  std::string defaultInput() {
+    default_.clear();
+    if (metadataId_ == PW_ID_ANY) return "";
+    pw_metadata* m = static_cast<pw_metadata*>(pw_registry_bind(registry_, metadataId_, PW_TYPE_INTERFACE_Metadata, PW_VERSION_METADATA, 0));
+    if (!m) return "";
+    static const pw_metadata_events events = [] {
+      pw_metadata_events e{};
+      e.version = PW_VERSION_METADATA_EVENTS;
+      e.property = [](void* p, uint32_t, const char* key, const char*, const char* value) {
+        if (!key || std::strcmp(key, "default.audio.source")) return 0;
+        const auto v = nlohmann::json::parse(value ? value : "", nullptr, false);
+        if (v.is_object() && v.contains("name") && v["name"].is_string()) static_cast<Graph*>(p)->default_ = v["name"].get<std::string>();
+        return 0;
+      };
+      return e;
+    }();
+    spa_hook hook{};
+    pw_metadata_add_listener(m, &hook, &events, this);
+    sync();
+    spa_hook_remove(&hook);
+    pw_proxy_destroy(reinterpret_cast<pw_proxy*>(m));
+    return default_;
+  }
+
  protected:
   virtual void changed() {}
   void close() {
@@ -107,24 +137,29 @@ class Graph {
  private:
   void add(uint32_t id, const char* type, const spa_dict* d) {
     if (!std::strcmp(type, PW_TYPE_INTERFACE_Node)) {
-      Node n{get(d, PW_KEY_NODE_NAME), get(d, PW_KEY_NODE_DESCRIPTION), get(d, PW_KEY_MEDIA_CLASS), std::atoi(get(d, PW_KEY_APP_PROCESS_ID))};
+      Node n{get(d, PW_KEY_NODE_NAME), get(d, PW_KEY_NODE_DESCRIPTION), get(d, PW_KEY_MEDIA_CLASS), std::atoi(get(d, PW_KEY_APP_PROCESS_ID)),
+             std::atoi(get(d, PW_KEY_PRIORITY_SESSION))};
       if (n.label.empty()) n.label = n.name;
       nodes[id] = n;
     } else if (!std::strcmp(type, PW_TYPE_INTERFACE_Port)) {
       ports[id] = Port{static_cast<uint32_t>(std::atoi(get(d, PW_KEY_NODE_ID))), get(d, PW_KEY_PORT_NAME), get(d, PW_KEY_AUDIO_CHANNEL),
                        !std::strcmp(get(d, PW_KEY_PORT_DIRECTION), "out"), !std::strcmp(get(d, PW_KEY_PORT_MONITOR), "true")};
     } else {
+      if (!std::strcmp(type, PW_TYPE_INTERFACE_Metadata) && !std::strcmp(get(d, PW_KEY_METADATA_NAME), "default")) metadataId_ = id;
       return;
     }
     changed();
   }
   void remove(uint32_t id) {
+    if (id == metadataId_) metadataId_ = PW_ID_ANY;
     if (nodes.erase(id) || ports.erase(id)) changed();
   }
 
   pw_thread_loop* loop_ = nullptr;
   pw_context* ctx_ = nullptr;
   pw_registry* registry_ = nullptr;
+  uint32_t metadataId_ = PW_ID_ANY;
+  std::string default_;
   spa_hook coreHook_{}, registryHook_{};
   int pending_ = -1;
   bool answered_ = false, broken_ = false;
@@ -148,11 +183,24 @@ const char* positions(int channels) {
   }
 }
 
+// The devices this app made and still has.
+std::mutex gOwnMutex;
+std::multiset<std::string> gOwn;
+bool isOwn(const std::string& name) {
+  std::lock_guard lock(gOwnMutex);
+  return gOwn.count(name) > 0;
+}
+
 // The device, plus the links that feed it. When a stream restarts and its ports come back, they are linked again.
 class PipeWireDevice : public Graph, public VirtualDevice {
  public:
-  ~PipeWireDevice() override { close(); }
+  ~PipeWireDevice() override {
+    close();
+    std::lock_guard lock(gOwnMutex);
+    for (auto& name : made_) gOwn.erase(gOwn.find(name));
+  }
   std::string streamDevice() const override { return device_; }
+  bool working() const override { return ok(); }
 
   bool make(const std::string& name, bool microphone, int channels, const std::string& stream, bool alsoSpeakers, std::string& error) {
     lock();
@@ -185,6 +233,10 @@ class PipeWireDevice : public Graph, public VirtualDevice {
 
  private:
   void create(const std::string& name, const char* mediaClass, int channels) {
+    {
+      std::lock_guard lock(gOwnMutex);  // before it exists, so nobody can take it for someone else's
+      gOwn.insert(name), made_.push_back(name);
+    }
     // The same properties PipeWire's own null sink has, so other programs see no difference.
     pw_properties* p = pw_properties_new(PW_KEY_FACTORY_NAME, "support.null-audio-sink", PW_KEY_NODE_NAME, name.c_str(), PW_KEY_NODE_DESCRIPTION,
                                          name.c_str(), PW_KEY_MEDIA_CLASS, mediaClass, "audio.position", positions(channels),
@@ -226,6 +278,7 @@ class PipeWireDevice : public Graph, public VirtualDevice {
   }
 
   std::string device_, from_, to_;
+  std::vector<std::string> made_;
   std::set<std::pair<uint32_t, uint32_t>> linked_;
 };
 
@@ -245,6 +298,46 @@ std::vector<AudioDevice> listAudioDevices(bool inputs) {
   }
   g.unlock();
   return out;
+}
+
+SoundInput pickInput(const std::string& chosen) {
+  // One connection for all streams, kept open: they ask every second.
+  static std::unique_ptr<Graph> g;
+  if (!g || !g->ok()) g = std::make_unique<Graph>();
+  // Without PipeWire there are no virtual microphones of ours either.
+  if (!g->ok()) return {chosen, chosen, false, ""};
+
+  auto isSource = [](const Node& n) { return n.mediaClass.rfind("Audio/Source", 0) == 0 || n.mediaClass == "Audio/Duplex"; };
+  const Node* byDefault = nullptr;
+  const Node* best = nullptr;
+  bool onlyOwn = false;
+  SoundInput r;
+  g->lock();
+  const std::string theDefault = g->defaultInput();
+  for (auto& [id, n] : g->nodes) {
+    const bool source = isSource(n), sink = n.mediaClass == "Audio/Sink" || n.mediaClass == "Audio/Duplex";
+    if (!source && !sink) continue;
+    if (!chosen.empty() && source && n.name == chosen) r.id = n.name, r.label = n.label;
+    if (!chosen.empty() && sink && n.name + ".monitor" == chosen) r.id = chosen, r.label = "what plays on " + n.label;
+    if (isOwn(n.name)) {
+      onlyOwn |= source;
+      continue;
+    }
+    if (n.name == theDefault) byDefault = &n;
+    if (source && (!best || n.priority > best->priority)) best = &n;
+  }
+  if (r.id.empty()) {
+    r.missing = !chosen.empty();
+    if (const Node* n = byDefault ? byDefault : best) {
+      const bool source = isSource(*n);
+      r.id = source ? n->name : n->name + ".monitor";
+      r.label = source ? n->label : "what plays on " + n->label;
+    } else {
+      r.problem = onlyOwn ? "The only microphone here is KK Caster's own, and that would echo." : "This computer has no microphone.";
+    }
+  }
+  g->unlock();
+  return r;
 }
 
 bool virtualDevicesSupported() { return true; }

@@ -3,12 +3,14 @@
 #include <SDL3/SDL_main.h>
 #include <gst/gst.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <csignal>
 #include <cstdio>
 #include <cstring>
 
+#include "core/check.h"
 #include "core/config.h"
 #include "core/crash.h"
 #include "core/log.h"
@@ -61,8 +63,9 @@ kk::TrayIcon trayIcon(const unsigned char* data, size_t n) {
 int help() {
   std::puts("KK Caster " KK_VERSION "\n\n"
             "  --hidden     start in the tray, without a window\n"
-            "  --version    show the version\n\n"
-            "Settings and log: the kk-caster folder in your configuration folder,\n"
+            "  --version    show the version");
+  std::fputs(kk::kCheckHelp, stdout);
+  std::puts("\nSettings and log: the kk-caster folder in your configuration folder,\n"
             "or the folder named in KK_CASTER_CONFIG_DIR.");
   return 0;
 }
@@ -87,6 +90,13 @@ void usePluginsBeside(const std::string& configDir) {
 }
 
 #ifdef _WIN32
+// A program with a window gets no text output, unless it is sent to a file or another program.
+void useConsole() {
+  if (GetFileType(GetStdHandle(STD_OUTPUT_HANDLE)) != FILE_TYPE_UNKNOWN || !AttachConsole(ATTACH_PARENT_PROCESS)) return;
+  std::freopen("CONOUT$", "w", stdout);
+  std::freopen("CONOUT$", "w", stderr);
+}
+
 // Windows ends programs without asking when someone signs out or shuts down. That's no crash.
 WNDPROC gSdlWindow = nullptr;
 LRESULT CALLBACK noticeEnd(HWND w, UINT m, WPARAM a, LPARAM b) {
@@ -104,14 +114,29 @@ int main(int argc, char** argv) {
   mallopt(M_ARENA_MAX, 2);
   mallopt(M_MMAP_THRESHOLD, 4 << 20);  // large pictures go straight back to the system
 #endif
+#ifdef _WIN32
+  if (argc > 1) useConsole();
+#endif
   bool hidden = false;
-  for (int i = 1; i < argc; ++i) {
+  int test = 0;  // where its options begin
+  for (int i = 1; i < argc && !test; ++i) {
     if (!std::strcmp(argv[i], "--hidden")) hidden = true;
     else if (!std::strcmp(argv[i], "--version")) return std::puts("KK Caster " KK_VERSION), 0;
+    else if (!std::strcmp(argv[i], "--test")) test = i + 1;
     else return help();
   }
 
   const std::string dir = kk::configDir();
+  if (test) {
+    g_mkdir_with_parents(dir.c_str(), 0700);
+    usePluginsBeside(dir);
+    gst_init(nullptr, nullptr);
+    const int result = kk::runCheck({argv + test, argv + argc});
+#ifdef __linux__
+    kk::stopGlib();
+#endif
+    return result;
+  }
   kk::logOpen(dir);
   std::unique_ptr<kk::ui::App> app;
   if (!kk::claimSingleInstance([&] {
@@ -197,6 +222,7 @@ int main(int argc, char** argv) {
   else app->startAutomatic();
 
   bool open = !hidden, occluded = false;
+  bool wanted = false;  // something changed, and the window doesn't show it yet
   int frames = 3;  // ImGui needs a few to settle after every change
   double drawn = 0;
   Uint64 lastPress = 0;
@@ -207,7 +233,8 @@ int main(int argc, char** argv) {
     const bool visible = open && !occluded && !(SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED);
     const double now = kk::nowSeconds();
     int wait = app->anyRunning() ? 250 : 1000;
-    if (visible && app->animating()) wait = std::max(0, static_cast<int>((drawn + 1.0 / 30 - now) * 1000));
+    const double pace = app->pace(SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS);
+    if (visible && (wanted || app->animating())) wait = std::clamp(static_cast<int>(std::ceil((drawn + pace - now) * 1000)), 0, wait);
     if (visible && frames > 0) wait = 0;
     SDL_Event e;
     bool got = wait > 0 ? SDL_WaitEventTimeout(&e, wait) : SDL_PollEvent(&e);
@@ -256,12 +283,13 @@ int main(int argc, char** argv) {
       SDL_RestoreWindow(window);
       SDL_RaiseWindow(window);
     }
-    const bool changed = app->tick();
+    wanted |= app->tick();
     const bool show = open && !occluded && !(SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED);
     app->setShown(show);
     if (!show) continue;
-    const bool due = app->animating() && kk::nowSeconds() - drawn >= 1.0 / 32;
-    if (!changed && frames <= 0 && !due) continue;
+    const bool due = (wanted || app->animating()) && kk::nowSeconds() - drawn >= pace - 0.001;
+    if (frames <= 0 && !due) continue;
+    wanted = false;
     if (frames > 0) --frames;
     drawn = kk::nowSeconds();
 

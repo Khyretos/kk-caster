@@ -32,11 +32,13 @@ void setText(GstElement* e, const char* p, const std::string& v) {
 }
 
 // The names other programs and saved mixer settings know a sound stream by.
-void nameSound(GstElement* e, const std::string& name) {
+// `onlyThis`: when the device goes away, stop instead of moving to whatever is the default then.
+void nameSound(GstElement* e, const std::string& name, bool onlyThis = false) {
   if (!e) return;
   setText(e, "client-name", name);
   if (hasProperty(e, "stream-properties")) {
     GstStructure* s = gst_structure_new("props", "media.name", G_TYPE_STRING, name.c_str(), nullptr);
+    if (onlyThis) gst_structure_set(s, "node.dont-fallback", G_TYPE_STRING, "true", nullptr);
     g_object_set(e, "stream-properties", s, nullptr);
     gst_structure_free(s);
   }
@@ -247,6 +249,7 @@ void Stream::launch() {
   plan_ = 0;
   everLive_ = false;
   std::string error;
+  if (device_ && !device_->working()) device_.reset();  // the sound system was restarted
   if (cfg_.virtualDevice && !isVideo(cfg_.kind) && !device_) {
     device_ = makeVirtualDevice({cfg_.virtualName.empty() ? cfg_.name : cfg_.virtualName, cfg_.kind == Kind::ReceiveSound, cfg_.channels, cfg_.name, cfg_.alsoSpeakers}, error);
     if (!device_) return broke(error, true);
@@ -268,6 +271,10 @@ bool Stream::tryLaunch(std::string& error) {
   }
   if (plans_.empty()) plans_ = plansFor(cfg_, src);
   if (plans_.empty()) return error = "No video encoder was found on this computer.", false;
+  if (cfg_.kind == Kind::SendSound && !cfg_.madeUp) {
+    input_ = device_ ? SoundInput{device_->streamDevice(), "", false, ""} : pickInput(cfg_.device);
+    if (!input_.problem.empty()) return error = input_.problem, false;
+  }
   const Plan plan = plansFor(cfg_, src)[std::min(plan_, plans_.size() - 1)];  // again, for the new connection number
 
   GError* err = nullptr;
@@ -289,9 +296,8 @@ bool Stream::tryLaunch(std::string& error) {
   if (isSend(cfg_.kind)) {
     setText(out.get(), "host", cfg_.host);
     if (!isVideo(cfg_.kind)) {
-      nameSound(in.get(), cfg_.name);
-      const std::string dev = device_ ? device_->streamDevice() : cfg_.device;
-      if (!dev.empty()) setText(in.get(), "device", dev);
+      nameSound(in.get(), cfg_.name, !input_.id.empty());
+      if (!input_.id.empty()) setText(in.get(), "device", input_.id);
     }
   } else {
     if (!cfg_.host.empty()) setText(in.get(), "address", cfg_.host);
@@ -478,6 +484,15 @@ bool Stream::tick() {
   }
 
   if (now - lastSecond_ >= 1) {
+    // The default changed, or the chosen device came back
+    const SoundInput best = cfg_.kind == Kind::SendSound && !device_ && !cfg_.madeUp && virtualDevicesSupported() ? pickInput(cfg_.device) : input_;
+    if (best.id != input_.id && (!best.id.empty() || !best.problem.empty())) {
+      std::string error;
+      teardown();
+      if (!tryLaunch(error)) broke(error, true);
+      else logf("%s: records %s now", cfg_.name.c_str(), input_.label.c_str());
+      return true;
+    }
     const double dt = now - lastSecond_;
     const uint64_t frames = tap_->frames;
     stats_.kbps = static_cast<double>(bytes - bytesSeen_) * 8 / 1000 / dt;

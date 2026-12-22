@@ -24,15 +24,14 @@ jobs:
           git fetch -q --depth 1 "${{ github.server_url }}/${{ github.repository }}.git" "${{ github.sha }}"
           git checkout -q FETCH_HEAD
       - name: Install build tools
-        run: xargs -a packaging/ubuntu-packages.txt apt-get install -y --no-install-recommends
-      - name: Build and test
+        run: |
+          xargs -a packaging/ubuntu-packages.txt apt-get install -y --no-install-recommends
+          if [ ${{ matrix.system }} = linux ]; then xargs -a packaging/ubuntu-test-packages.txt apt-get install -y --no-install-recommends; fi
+      - name: Test everything, at least 85% of our own code
         if: matrix.system == 'linux'
         run: |
           tools/build-libraries.sh build-libraries
-          export PKG_CONFIG_PATH="$PWD/build-libraries/lib/pkgconfig"
-          cmake -S . -B build -G Ninja
-          cmake --build build
-          ctest --test-dir build --output-on-failure
+          KK_LIBS="$PWD/build-libraries" tools/coverage.sh
       - name: Make the AppImage and start it
         if: matrix.system == 'linux'
         run: |
