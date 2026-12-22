@@ -1,10 +1,17 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/branding/banner-dark.png">
+    <img src="docs/branding/banner-light.png" alt="Qt-Caster: Your screen, across the network." width="100%">
+  </picture>
+</p>
+
+Qt-Caster streams your screen and microphone over the network, on Linux, macOS and Windows.
+
 # ⚠️ **AI ALERT**
 
 As a software engineer with limited C++ expertise, I directed the development of Qt‑Caster by iteratively prompting AI language models (Claude and DeepSeek) to generate the majority of the code. Through systematic debugging, precise requirements, and continuous validation of the AI's output, I guided the project from concept to a fully functional streaming application. This process demonstrates my ability to leverage AI tools effectively while retaining full ownership of problem‑solving and architectural decisions.
 
 # 🎬 Qt-Caster Stream Manager
-
-![alt text](./qt-caster.png)
 
 **Qt-Caster** is a cross-platform GUI application for streaming your screen (video) and microphone/audio input (audio) over UDP using **GStreamer** and **PipeWire** (Linux) / platform‑specific capture APIs. It supports **custom stream names**, **hardware acceleration** (VAAPI, NVENC, QSV), **software fallback**, and **persistent pinned streams** that automatically start on launch.
 
