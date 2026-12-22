@@ -65,8 +65,8 @@ class Stream {
   bool running() const { return state_ != State::Stopped && state_ != State::Failed; }
   const std::string& message() const { return message_; }  // one sentence for people
   const std::string& encoderLabel() const { return encoder_; }
-  // What it records while it runs, for streams that send sound. Empty label: not known.
-  const SoundInput& input() const { return input_; }
+  // What it records or plays on while it runs. Empty label: not known.
+  const SoundPick& sound() const { return sound_; }
   const Stats& stats() const { return stats_; }
 
   void setView(View v);
@@ -96,7 +96,8 @@ class Stream {
   std::unique_ptr<ScreenRequest> request_;
   std::unique_ptr<ScreenGrant> grant_;
   std::unique_ptr<VirtualDevice> device_;
-  SoundInput input_;
+  SoundPick sound_;
+  bool heard_ = false;  // the sound of a virtual microphone also goes to the speakers
   std::vector<Plan> plans_;
   size_t plan_ = 0;
   GstElement* pipe_ = nullptr;

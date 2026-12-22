@@ -76,6 +76,10 @@ struct Store {
 };
 
 std::string newId();
+// A name every sound system accepts: letters, digits, - and _.
+std::string safeName(std::string name);
+// What other programs see when the stream makes a device of its own.
+std::string deviceName(const StreamConfig& c);
 StreamConfig defaults(Kind kind);
 
 // First problem in plain words, or empty when the settings can be used.

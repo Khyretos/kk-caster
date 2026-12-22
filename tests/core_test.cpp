@@ -55,6 +55,9 @@ static void settingsSurviveSaving() {
 
 static void damagedSettings() {
   Store r;
+  // Copied by hand: every stream still needs a number of its own
+  CHECK(storeFromJson(R"({"streams":[{"kind":"send-sound","id":"a"},{"kind":"send-sound","id":"a"},{"kind":"send-sound","id":""}]})", r));
+  CHECK(r.streams.size() == 3 && r.streams[0].id == "a" && r.streams[1].id != "a" && !r.streams[2].id.empty() && r.streams[1].id != r.streams[2].id);
   CHECK(!storeFromJson("", r));
   CHECK(!storeFromJson("[1,2", r));
   CHECK(!storeFromJson("[]", r));

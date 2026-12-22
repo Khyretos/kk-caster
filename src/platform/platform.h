@@ -43,16 +43,18 @@ struct AudioDevice {
 };
 std::vector<AudioDevice> listAudioDevices(bool inputs);
 
-// What a stream that sends sound should record.
-struct SoundInput {
+// What a stream should record or play on.
+struct SoundPick {
   std::string id;       // empty: leave it to the system
   std::string label;    // for people, may be empty
   bool missing = false; // a device was chosen, but it isn't there, so this is another one
-  std::string problem;  // for people: why there is nothing to record
+  std::string problem;  // for people: why there is none
 };
 // `chosen` empty: the system's default. Never one of our own virtual microphones, unless it was
 // chosen: what another computer sends would go straight back to it.
-SoundInput pickInput(const std::string& chosen);
+SoundPick pickInput(const std::string& chosen);
+// The same for what comes in: never a virtual speaker of ours, because that is sent on.
+SoundPick pickOutput(const std::string& chosen);
 bool isOwnDevice(const std::string& name);
 
 bool virtualDevicesSupported();
@@ -62,13 +64,14 @@ class VirtualDevice {
   virtual ~VirtualDevice() = default;
   // What our own pipeline has to record from or play to. Empty: whatever it normally uses.
   virtual std::string streamDevice() const = 0;
+  // What our stream has to carry as "object.path", so that it is found whatever its name is.
+  virtual std::string streamMark() const = 0;
   virtual bool working() const = 0;  // false: the sound system went away, and the device with it
 };
 struct VirtualDeviceWish {
   std::string name;
   bool microphone;  // other programs can record it. Otherwise: a speaker other programs can play to
   int channels;
-  std::string stream;  // the name of our stream in the sound system
   bool alsoSpeakers;   // microphone only: the stream is heard as well
 };
 std::unique_ptr<VirtualDevice> makeVirtualDevice(const VirtualDeviceWish& wish, std::string& error);

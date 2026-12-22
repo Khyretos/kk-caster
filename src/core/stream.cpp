@@ -35,12 +35,13 @@ void setText(GstElement* e, const char* p, const std::string& v) {
 // `onlyThis`: when the device goes away, stop instead of moving to whatever is the default then.
 // Not with node.dont-fallback: WirePlumber 0.5 then refuses devices it can't link at once, such as
 // the cleaned microphone of PipeWire's echo canceller.
-void nameSound(GstElement* e, const std::string& name, bool onlyThis = false) {
+void nameSound(GstElement* e, const std::string& name, bool onlyThis = false, const std::string& mark = {}) {
   if (!e) return;
   setText(e, "client-name", name);
   if (hasProperty(e, "stream-properties")) {
     GstStructure* s = gst_structure_new("props", "media.name", G_TYPE_STRING, name.c_str(), nullptr);
     if (onlyThis) gst_structure_set(s, "node.dont-reconnect", G_TYPE_STRING, "true", nullptr);
+    if (!mark.empty()) gst_structure_set(s, "object.path", G_TYPE_STRING, mark.c_str(), nullptr);
     g_object_set(e, "stream-properties", s, nullptr);
     gst_structure_free(s);
   }
@@ -252,8 +253,11 @@ void Stream::launch() {
   everLive_ = false;
   std::string error;
   if (device_ && !device_->working()) device_.reset();  // the sound system was restarted
+  // Without speakers a microphone still works
+  const bool heard = cfg_.kind == Kind::ReceiveSound && cfg_.virtualDevice && cfg_.alsoSpeakers && pickOutput(cfg_.device).problem.empty();
+  if (heard != std::exchange(heard_, heard)) device_.reset();
   if (cfg_.virtualDevice && !isVideo(cfg_.kind) && !device_) {
-    device_ = makeVirtualDevice({cfg_.virtualName.empty() ? cfg_.name : cfg_.virtualName, cfg_.kind == Kind::ReceiveSound, cfg_.channels, cfg_.name, cfg_.alsoSpeakers}, error);
+    device_ = makeVirtualDevice({deviceName(cfg_), cfg_.kind == Kind::ReceiveSound, cfg_.channels, heard_}, error);
     if (!device_) return broke(error, true);
   }
   for (;;) {
@@ -274,8 +278,13 @@ bool Stream::tryLaunch(std::string& error) {
   if (plans_.empty()) plans_ = plansFor(cfg_, src);
   if (plans_.empty()) return error = "No video encoder was found on this computer.", false;
   if (cfg_.kind == Kind::SendSound && !cfg_.madeUp) {
-    input_ = device_ ? SoundInput{device_->streamDevice(), "", false, ""} : pickInput(cfg_.device);
-    if (!input_.problem.empty()) return error = input_.problem, false;
+    sound_ = device_ ? SoundPick{device_->streamDevice(), "", false, ""} : pickInput(cfg_.device);
+    if (!sound_.problem.empty()) return error = sound_.problem, false;
+  }
+  if (cfg_.kind == Kind::ReceiveSound && !cfg_.madeUp) {
+    const std::string own = device_ ? device_->streamDevice() : "";
+    sound_ = own.empty() ? pickOutput(cfg_.device) : SoundPick{own, "", false, ""};
+    if (!sound_.problem.empty()) return error = sound_.problem, false;
   }
   const Plan plan = plansFor(cfg_, src)[std::min(plan_, plans_.size() - 1)];  // again, for the new connection number
 
@@ -298,8 +307,8 @@ bool Stream::tryLaunch(std::string& error) {
   if (isSend(cfg_.kind)) {
     setText(out.get(), "host", cfg_.host);
     if (!isVideo(cfg_.kind)) {
-      nameSound(in.get(), cfg_.name, !input_.id.empty());
-      if (!input_.id.empty()) setText(in.get(), "device", input_.id);
+      nameSound(in.get(), cfg_.name, !sound_.id.empty());
+      if (!sound_.id.empty()) setText(in.get(), "device", sound_.id);
     }
   } else {
     if (!cfg_.host.empty()) setText(in.get(), "address", cfg_.host);
@@ -310,9 +319,8 @@ bool Stream::tryLaunch(std::string& error) {
     g_signal_connect_data(child(pipe_, "jitter").get(), "request-pt-map", G_CALLBACK(Tap::payloadCaps), new StreamConfig(cfg_),
                           [](gpointer p, GClosure*) { delete static_cast<StreamConfig*>(p); }, GConnectFlags(0));
     if (cfg_.kind == Kind::ReceiveSound) {
-      nameSound(out.get(), cfg_.name);
-      const std::string dev = device_ ? device_->streamDevice() : "";
-      if (!dev.empty() || !cfg_.device.empty()) setText(out.get(), "device", dev.empty() ? cfg_.device : dev);
+      nameSound(out.get(), cfg_.name, false, heard_ && device_ ? device_->streamMark() : "");
+      if (!sound_.id.empty()) setText(out.get(), "device", sound_.id);
     }
   }
 
@@ -491,14 +499,29 @@ bool Stream::tick() {
 
   if (now - lastSecond_ >= 1) {
     // The default changed, or the chosen device came back
-    const SoundInput best = cfg_.kind == Kind::SendSound && !device_ && !cfg_.madeUp && virtualDevicesSupported() ? pickInput(cfg_.device) : input_;
-    if (best.id != input_.id && (!best.id.empty() || !best.problem.empty())) {
+    SoundPick best = sound_;
+    if (!cfg_.madeUp && virtualDevicesSupported()) {
+      if (cfg_.kind == Kind::SendSound && !device_) best = pickInput(cfg_.device);
+      if (cfg_.kind == Kind::ReceiveSound && (!device_ || cfg_.alsoSpeakers)) {
+        const SoundPick out = pickOutput(cfg_.device);
+        if (device_ && heard_ != out.problem.empty()) {  // speakers came or went
+          teardown();
+          waitForStops();  // it holds the port
+          launch();
+          return true;
+        }
+        if (!device_ || heard_) best = out;
+      }
+    }
+    if (best.id != sound_.id && (!best.id.empty() || !best.problem.empty() || !isSend(cfg_.kind))) {
       std::string error;
       teardown();
+      if (!isSend(cfg_.kind)) waitForStops();
       if (!tryLaunch(error)) broke(error, true);
-      else logf("%s: records %s now", cfg_.name.c_str(), input_.label.c_str());
+      else logf("%s: uses %s now", cfg_.name.c_str(), sound_.label.c_str());
       return true;
     }
+    if (best.id == sound_.id) sound_ = best;
     const double dt = now - lastSecond_;
     const uint64_t frames = tap_->frames;
     stats_.kbps = static_cast<double>(bytes - bytesSeen_) * 8 / 1000 / dt;
@@ -508,10 +531,10 @@ bool Stream::tick() {
     stats_.history.push_back(static_cast<float>(stats_.kbps));
     if (stats_.history.size() > 60) stats_.history.pop_front();
     // A device that went away while this one started: the sound system took its default instead.
-    if (moving && state_ == State::Starting && cfg_.kind == Kind::SendSound && !input_.id.empty()) {
+    if (moving && state_ == State::Starting && cfg_.kind == Kind::SendSound && !sound_.id.empty()) {
       gchar* current = nullptr;
       if (Element in = child(pipe_, "src"); in && hasProperty(in.get(), "current-device")) g_object_get(in.get(), "current-device", &current, nullptr);
-      const bool echo = current && input_.id != current && isOwnDevice(current);
+      const bool echo = current && sound_.id != current && isOwnDevice(current);
       g_free(current);
       if (echo) return broke("The microphone went away.", true), true;
     }

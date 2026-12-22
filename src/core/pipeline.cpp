@@ -11,9 +11,12 @@ namespace {
 std::string num(long long v) { return std::to_string(v); }
 
 std::string sizeCaps(const StreamConfig& c) {
-  if (c.width <= 0) return {};
+  if (c.width <= 0) return {};  // as it comes
   return ",width=" + num(c.width) + ",height=" + num(c.height) + ",pixel-aspect-ratio=1/1";
 }
+
+// A window can have any size, but the encoders only take even ones.
+const std::string kEven = ",width=[2,16384,2],height=[2,16384,2],pixel-aspect-ratio=1/1";
 
 // With the valve closed this branch costs nothing: no conversion, no copies.
 std::string previewBranch(bool onGpu) {
@@ -81,7 +84,8 @@ std::string encoderText(const StreamConfig& c, const std::string& e) {
   if (e == "x264enc") {
     s = "x264enc name=venc speed-preset=" + c.speedPreset + " key-int-max=" + gop + " vbv-buf-capacity=300";
     s += cqp ? " pass=quant quantizer=" + q : " bitrate=" + kbps;
-    if (c.tune != "none") s += " tune=" + c.tune;
+    if (c.tune == "film" || c.tune == "animation" || c.tune == "grain") s += " tune=zerolatency psy-tune=" + c.tune;
+    else if (c.tune != "none") s += " tune=" + c.tune;
     s += " bframes=0";  // frames that wait for later ones add delay
   } else if (e == "openh264enc") {
     s = "openh264enc name=venc usage-type=screen rate-control=bitrate bitrate=" + num(c.videoKbps * 1000LL) + " gop-size=" + gop;
@@ -144,7 +148,7 @@ std::vector<Plan> sendScreen(const StreamConfig& c, const ScreenSource& src, con
                            videoOut(c) + previewBranch(true),
                        e->label, true});
     plans.push_back({head + (src.type == ScreenSource::Type::PipeWire ? " ! video/x-raw" : "") + rate +
-                         " ! videoconvertscale n-threads=2 ! video/x-raw,format=" + (soft ? "I420" : "NV12") + sizeCaps(c) + toEncoder + enc +
+                         " ! videoconvertscale n-threads=2 ! video/x-raw,format=" + (soft ? "I420" : "NV12") + (c.width > 0 ? sizeCaps(c) : kEven) + toEncoder + enc +
                          videoOut(c) + previewBranch(false),
                      e->label, !soft});
   }

@@ -121,7 +121,7 @@ int runCheck(const std::vector<std::string>& args) {
   if (!video) r["loudest"] = std::round(loudest * 100) / 100;
   if (!send) r["lost_packets"] = s.stats().lost;
   if (!s.encoderLabel().empty()) r["encoder"] = s.encoderLabel();
-  if (!s.input().label.empty()) r["records"] = s.input().label;
+  if (!s.sound().label.empty()) r["records"] = s.sound().label;
   if (!problem.empty()) r["problem"] = problem;
   s.stop();
   waitForStops();

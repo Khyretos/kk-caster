@@ -81,11 +81,12 @@ std::vector<AudioDevice> listAudioDevices(bool inputs) {
   return out;
 }
 
+SoundPick pickOutput(const std::string& chosen) { return {chosen, "", false, ""}; }
 bool isOwnDevice(const std::string&) { return false; }
 
 // The system follows its default by itself here; this only finds the name for people.
-SoundInput pickInput(const std::string& chosen) {
-  SoundInput r{chosen, "", false, ""};
+SoundPick pickInput(const std::string& chosen) {
+  SoundPick r{chosen, "", false, ""};
   if (!chosen.empty()) {
     for (auto& d : listAudioDevices(true))
       if (d.id == chosen) r.label = d.label;

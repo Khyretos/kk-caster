@@ -82,6 +82,14 @@ std::string newId() {
   return s;
 }
 
+std::string safeName(std::string s) {
+  for (char& c : s)
+    if (!(std::isalnum(static_cast<unsigned char>(c)) || c == '-' || c == '_')) c = '_';
+  return s.empty() ? "KK-Caster" : s;
+}
+
+std::string deviceName(const StreamConfig& c) { return safeName(c.virtualName.empty() ? c.name : c.virtualName); }
+
 StreamConfig defaults(Kind kind) {
   StreamConfig c;
   c.id = newId();
@@ -194,6 +202,9 @@ bool storeFromJson(const std::string& text, Store& out) {
         StreamConfig c = defaults(k.first);
         eachField(c, [&](const char* key, auto& v) { read(o, key, v); });
         clamp(c);
+        // Someone may have copied a stream in the file
+        const bool used = std::any_of(out.streams.begin(), out.streams.end(), [&](auto& other) { return other.id == c.id; });
+        if (c.id.empty() || used) c.id = newId();
         out.streams.push_back(std::move(c));
       }
     }

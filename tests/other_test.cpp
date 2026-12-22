@@ -107,7 +107,7 @@ static void sound() {
     return false;
   };
   CHECK(has(out, "kktest") && has(in, "kktest.monitor"));
-  const SoundInput chosen = pickInput("kktest.monitor");
+  const SoundPick chosen = pickInput("kktest.monitor");
   CHECK(chosen.id == "kktest.monitor" && !chosen.label.empty() && chosen.problem.empty());
   CHECK(pickInput("").id.empty());  // the system follows its own default
 }

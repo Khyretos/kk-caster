@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Runs the real program, with a stand-in for the desktop around it (see desktop.py).
    tests/session.sh tests/program_test.py build/kk-caster [name of one test]"""
+import atexit
 import json
 import os
 import signal
@@ -45,6 +46,7 @@ class Program:
         desk.calls.clear()
         self.log = open(self.folder + "/output", "a+")
         self.p = subprocess.Popen([PROGRAM, *options], env=self.env, stdout=self.log, stderr=self.log)
+        atexit.register(self.p.kill)  # a test that breaks off must not leave it running for the next one
 
     def said(self, text):
         with open(self.folder + "/output") as f:
@@ -130,8 +132,10 @@ def permission():
         desk.answer = answer
         desk.choose("Start Screen")
         check(wait(lambda: a.said(message)), what + " is said plainly")
-        if "Stop Screen" in desk.menu():
+        try:
             desk.choose("Stop Screen")
+        except KeyError:  # it stopped by itself
+            pass
     desk.answer = {}
     desk.screen.kill()
     check(a.end() == 0, "a normal end")

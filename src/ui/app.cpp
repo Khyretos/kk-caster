@@ -65,7 +65,6 @@ std::string address(const StreamConfig& c) {
   if (isSend(c.kind)) return "To " + (c.host.empty() ? "nobody yet" : c.host) + ", port " + port + (isVideo(c.kind) ? "" : ", " + soundFormat(c));
   return "On port " + port + (c.host.empty() ? "" : " of " + c.host);
 }
-std::string deviceName(const StreamConfig& c) { return c.virtualName.empty() ? c.name : c.virtualName; }
 std::string details(const StreamConfig& c, const Stream& s) {
   if (c.kind == Kind::ReceiveScreen) return "H.264, waits " + std::to_string(c.delayMs) + " ms for late data";
   if (c.kind == Kind::SendScreen) {
@@ -73,10 +72,13 @@ std::string details(const StreamConfig& c, const Stream& s) {
     return size + ", up to " + std::to_string(c.fps) + " fps" + (s.encoderLabel().empty() ? "" : ", " + s.encoderLabel());
   }
   const std::string own = deviceName(c);
-  if (c.kind == Kind::ReceiveSound) return soundFormat(c) + (c.virtualDevice ? ", as microphone " + own : "");
+  if (c.kind == Kind::ReceiveSound) {
+    if (s.running() && s.sound().missing) return "Plays on " + (s.sound().label.empty() ? "the default" : s.sound().label) + ", the chosen one isn't there";
+    return soundFormat(c) + (c.virtualDevice ? ", as microphone " + own : "");
+  }
   // Sending sound: which device, and whether someone chose it
   if (c.virtualDevice) return "Records its own speaker " + own;
-  const SoundInput& in = s.input();
+  const SoundPick& in = s.sound();
   if (s.running() && !in.label.empty()) {
     if (in.missing) return "Records " + in.label + ", the chosen one isn't there";
     return "Records " + in.label + (c.device.empty() ? ", follows the default" : ", chosen");
@@ -264,7 +266,7 @@ void App::refreshTray() {
     live += s == State::Live;
     state += c->stream->config().id + c->stream->config().name + std::to_string(static_cast<int>(s)) + ";";
   }
-  if (state == trayState_) return;
+  if (trayState_ == state) return;
   trayState_ = state;
   std::vector<TrayItem> menu{{1, "Open KK Caster"}, {}};
   std::string tip = live == 0 ? "Nothing is streaming" : live == 1 ? "1 stream is live" : std::to_string(live) + " streams are live";
@@ -307,7 +309,7 @@ void App::explainTrayOnce() {
   if (store_.settings.trayHintShown) return;
   store_.settings.trayHintShown = true;
   save();
-  notify("KK Caster keeps running", "Your streams go on. Click the icon next to the clock to open it again.");
+  notify("KK Caster keeps running", std::string(anyRunning() ? "Your streams go on. " : "") + "Click the icon next to the clock to open it again.");
 }
 
 // ---- The window --------------------------------------------------------------------
@@ -604,7 +606,7 @@ void App::cardMenu(Card& c) {
       n.id = newId();
       // The names other programs see have to be free as well
       auto taken = [&](const std::string& name) {
-        return std::any_of(cards_.begin(), cards_.end(), [&](auto& c) { return c->stream->config().name == name || deviceName(c->stream->config()) == name; });
+        return std::any_of(cards_.begin(), cards_.end(), [&](auto& c) { return c->stream->config().name == name || deviceName(c->stream->config()) == safeName(name); });
       };
       auto copyOf = [&](const std::string& name, const char* gap) {
         std::string free = name + gap + "copy";
@@ -808,6 +810,7 @@ void App::finishEdit(bool start) {
     c->stream = std::make_unique<Stream>(e.c);
   }
   if (start) c->stream->start();
+  if (removed_) removed_.reset(), toast_.clear();  // its name or port may be in use again now
   save();
   edit_.reset();
   ImGui::CloseCurrentPopup();
@@ -1007,7 +1010,7 @@ void App::editorSound(float label, float f) {
               send ? "Programs can play to it, and that is sent" : "Programs like Discord can record it");
     if (c.virtualDevice) {
       row("Its name", label);
-      textField("##vname", &c.virtualName, c.name.c_str(), f);
+      textField("##vname", &c.virtualName, (c.virtualName.empty() ? deviceName(c) : std::string()).c_str(), f);
       if (!send) switchRow("Hear it too", label, "also", &c.alsoSpeakers, c.alsoSpeakers ? "Also plays on the speakers" : "Only the microphone");
     }
   }

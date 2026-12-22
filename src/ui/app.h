@@ -97,7 +97,7 @@ class App {
   std::vector<std::unique_ptr<Card>> cards_;
   std::unique_ptr<Tray> tray_;
   std::vector<TrayIcon> trayIcons_;
-  std::string trayState_;
+  std::optional<std::string> trayState_;
 
   std::optional<Editing> edit_;
   std::string viewing_, helping_, menuFor_;

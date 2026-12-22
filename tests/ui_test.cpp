@@ -501,6 +501,34 @@ void afterACrash() {
   CHECK(!d.there("start-all"));
 }
 
+// The very first start, and what is left after the last stream is gone
+void nothingYet() {
+  FakeTray::menu.clear(), FakeTray::tip.clear(), FakeTray::pixels = 0;
+  Desk d(with({}));
+  CHECK(FakeTray::menu.size() == 3 && FakeTray::menu.front().label == "Open KK Caster" && FakeTray::menu.back().label == "Quit");
+  CHECK(FakeTray::pixels > 0 && !FakeTray::tip.empty());
+  d.app->explainTrayOnce();
+  d.click("Receive sound");
+  d.type("##name", "Music \xc3\xa9");
+  d.click("virtual");
+  d.click("save");
+  CHECK(FakeTray::menu.size() == 5);
+  // Names that become the same for other programs
+  d.click("Receive sound");
+  d.type("##name", "Music \xc3\xa8");
+  d.click("virtual");
+  d.click("save");
+  CHECK(d.there("cancel"));
+  d.escape();
+  // Someone else has the name now, so the old one can't come back
+  d.click("more"), d.click("Remove");
+  CHECK(FakeTray::menu.size() == 3 && d.there("undo"));
+  d.click("Receive sound");
+  d.type("##name", "Music \xc3\xa9");
+  d.click("save");
+  CHECK(!d.there("undo") && d.saved().streams.size() == 1);
+}
+
 void takenOver() {
   Store s = with({stream(Kind::ReceiveScreen, "Old", 5740)});
   s.streams[0].autoStart = s.imported = true;
@@ -520,7 +548,7 @@ int main(int argc, char** argv) {
   if (!SDL_Init(SDL_INIT_VIDEO)) return std::printf("no window: %s\n", SDL_GetError()), 1;
   const std::pair<const char*, void (*)()> all[] = {
       {"new-screen", newScreenStream}, {"sizes", sizesAndNumbers}, {"sound", soundStreams},  {"menu", cardMenu},     {"themes", themes},
-      {"limits", limits},
+      {"limits", limits},              {"nothing-yet", nothingYet},
       {"live", liveStreams},           {"live-sound", liveSound},  {"crash", afterACrash},   {"taken-over", takenOver}};
   for (auto& [name, f] : all)
     if (argc < 2 || std::string(argv[1]) == name) f();

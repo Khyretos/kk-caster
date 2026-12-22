@@ -4,15 +4,14 @@
 #include <pipewire/pipewire.h>
 #include <spa/utils/dict.h>
 #include <spa/utils/result.h>
-#include <unistd.h>
 
-#include <cctype>
 #include <cstring>
 #include <map>
 #include <mutex>
 #include <nlohmann/json.hpp>
 #include <set>
 
+#include "core/config.h"
 #include "core/log.h"
 #include "platform/platform.h"
 
@@ -20,8 +19,7 @@ namespace kk {
 namespace {
 
 struct Node {
-  std::string name, label, mediaClass;
-  int pid = 0;
+  std::string name, label, mediaClass, mark;
   int priority = 0;
 };
 struct Port {
@@ -94,20 +92,24 @@ class Graph {
   std::map<uint32_t, Node> nodes;
   std::map<uint32_t, Port> ports;
 
-  // The name of the source, or of the speaker whose sound is recorded. Asked anew every time:
+  // The names of the default source and sink. The source can be a speaker whose sound is recorded. Asked anew every time:
   // older versions of PipeWire don't tell everyone about a change. Call with the lock held.
-  std::string defaultInput() {
-    default_.clear();
-    if (metadataId_ == PW_ID_ANY) return "";
+  std::pair<std::string, std::string> defaults() {
+    default_ = {};
+    if (metadataId_ == PW_ID_ANY) return default_;
     pw_metadata* m = static_cast<pw_metadata*>(pw_registry_bind(registry_, metadataId_, PW_TYPE_INTERFACE_Metadata, PW_VERSION_METADATA, 0));
-    if (!m) return "";
+    if (!m) return default_;
     static const pw_metadata_events events = [] {
       pw_metadata_events e{};
       e.version = PW_VERSION_METADATA_EVENTS;
       e.property = [](void* p, uint32_t, const char* key, const char*, const char* value) {
-        if (!key || std::strcmp(key, "default.audio.source")) return 0;
+        const bool source = key && !std::strcmp(key, "default.audio.source");
+        if (!source && (!key || std::strcmp(key, "default.audio.sink"))) return 0;
         const auto v = nlohmann::json::parse(value ? value : "", nullptr, false);
-        if (v.is_object() && v.contains("name") && v["name"].is_string()) static_cast<Graph*>(p)->default_ = v["name"].get<std::string>();
+        if (v.is_object() && v.contains("name") && v["name"].is_string()) {
+          auto& d = static_cast<Graph*>(p)->default_;
+          (source ? d.first : d.second) = v["name"].get<std::string>();
+        }
         return 0;
       };
       return e;
@@ -137,7 +139,7 @@ class Graph {
  private:
   void add(uint32_t id, const char* type, const spa_dict* d) {
     if (!std::strcmp(type, PW_TYPE_INTERFACE_Node)) {
-      Node n{get(d, PW_KEY_NODE_NAME), get(d, PW_KEY_NODE_DESCRIPTION), get(d, PW_KEY_MEDIA_CLASS), std::atoi(get(d, PW_KEY_APP_PROCESS_ID)),
+      Node n{get(d, PW_KEY_NODE_NAME), get(d, PW_KEY_NODE_DESCRIPTION), get(d, PW_KEY_MEDIA_CLASS), get(d, PW_KEY_OBJECT_PATH),
              std::atoi(get(d, PW_KEY_PRIORITY_SESSION))};
       if (n.label.empty()) n.label = n.name;
       nodes[id] = n;
@@ -159,17 +161,11 @@ class Graph {
   pw_context* ctx_ = nullptr;
   pw_registry* registry_ = nullptr;
   uint32_t metadataId_ = PW_ID_ANY;
-  std::string default_;
+  std::pair<std::string, std::string> default_;
   spa_hook coreHook_{}, registryHook_{};
   int pending_ = -1;
   bool answered_ = false, broken_ = false;
 };
-
-std::string safeName(std::string s) {
-  for (char& c : s)
-    if (!(std::isalnum(static_cast<unsigned char>(c)) || c == '-' || c == '_')) c = '_';
-  return s.empty() ? "KK-Caster" : s;
-}
 
 const char* positions(int channels) {
   switch (channels) {
@@ -200,26 +196,26 @@ class PipeWireDevice : public Graph, public VirtualDevice {
     for (auto& name : made_) gOwn.erase(gOwn.find(name));
   }
   std::string streamDevice() const override { return device_; }
+  std::string streamMark() const override { return from_; }
   bool working() const override { return ok(); }
 
-  bool make(const std::string& name, bool microphone, int channels, const std::string& stream, bool alsoSpeakers, std::string& error) {
+  bool make(const std::string& name, bool microphone, int channels, bool alsoSpeakers, std::string& error) {
     lock();
     for (auto& [id, n] : nodes)
-      if (n.name == name) {
+      if (n.name == name && n.mediaClass.rfind("Audio/", 0) == 0) {  // streams may have the same name
         unlock();
         return error = "There already is a sound device called " + name + ". Is Qt-Caster still running?", false;
       }
     if (microphone) {
-      create(name, "Audio/Source/Virtual", channels);
-      to_ = name;
-      if (alsoSpeakers) {
-        from_ = stream;  // the stream plays where it normally would, and is linked here as well
-      } else {
-        from_ = device_ = "kkc." + name;  // the stream plays into a quiet place
-        create(from_, "Audio/Sink", channels);
-      }
+      // Names can be the same: of a stream and its device, or of two programs. These never are.
+      to_ = "kk-caster/" + newId() + "/microphone";
+      from_ = "kk-caster/" + newId() + "/sound";
+      create(name, "Audio/Source/Virtual", channels, to_);
+      // With the speakers the stream plays where it normally would, and is linked here as well.
+      // Without them it plays into a quiet place.
+      if (!alsoSpeakers) create(device_ = "kkc." + name, "Audio/Sink", channels, from_);
     } else {
-      create(name, "Audio/Sink", channels);
+      create(name, "Audio/Sink", channels, "kk-caster/" + newId() + "/speaker");
       device_ = name + ".monitor";
     }
     sync();
@@ -232,14 +228,14 @@ class PipeWireDevice : public Graph, public VirtualDevice {
   }
 
  private:
-  void create(const std::string& name, const char* mediaClass, int channels) {
+  void create(const std::string& name, const char* mediaClass, int channels, const std::string& mark) {
     {
       std::lock_guard lock(gOwnMutex);  // before it exists, so nobody can take it for someone else's
       gOwn.insert(name), made_.push_back(name);
     }
     // The same properties PipeWire's own null sink has, so other programs see no difference.
     pw_properties* p = pw_properties_new(PW_KEY_FACTORY_NAME, "support.null-audio-sink", PW_KEY_NODE_NAME, name.c_str(), PW_KEY_NODE_DESCRIPTION,
-                                         name.c_str(), PW_KEY_MEDIA_CLASS, mediaClass, "audio.position", positions(channels),
+                                         name.c_str(), PW_KEY_MEDIA_CLASS, mediaClass, PW_KEY_OBJECT_PATH, mark.c_str(), "audio.position", positions(channels),
                                          "monitor.channel-volumes", "true", "monitor.passthrough", "true", nullptr);
     pw_properties_setf(p, "audio.channels", "%d", channels);
     pw_core_create_object(core_, "adapter", PW_TYPE_INTERFACE_Node, PW_VERSION_NODE, &p->dict, 0);
@@ -252,14 +248,13 @@ class PipeWireDevice : public Graph, public VirtualDevice {
     uint32_t inNode = 0;
     for (auto& [id, port] : ports) {
       auto n = nodes.find(port.node);
-      if (n != nodes.end() && !port.output && n->second.name == to_) in[port.channel] = id, inNode = port.node;
+      if (n != nodes.end() && !port.output && n->second.mark == to_) in[port.channel] = id, inNode = port.node;
     }
     if (in.empty()) return;
     std::set<std::pair<uint32_t, uint32_t>> now;
     for (auto& [id, port] : ports) {
       auto n = nodes.find(port.node);
-      if (n == nodes.end() || !port.output || n->second.name != from_) continue;
-      if (n->second.pid && n->second.pid != getpid()) continue;
+      if (n == nodes.end() || !port.output || n->second.mark != from_) continue;
       auto target = in.find(port.channel);
       if (target == in.end()) target = in.size() == 1 ? in.begin() : in.end();
       if (target == in.end()) continue;
@@ -277,7 +272,8 @@ class PipeWireDevice : public Graph, public VirtualDevice {
     linked_ = std::move(now);
   }
 
-  std::string device_, from_, to_;
+  std::string device_;
+  std::string from_, to_;  // marks: what is linked to what
   std::vector<std::string> made_;
   std::set<std::pair<uint32_t, uint32_t>> linked_;
 };
@@ -302,10 +298,45 @@ std::vector<AudioDevice> listAudioDevices(bool inputs) {
 
 bool isOwnDevice(const std::string& name) { return isOwn(name); }
 
-SoundInput pickInput(const std::string& chosen) {
-  // One connection for all streams, kept open: they ask every second.
+namespace {
+// One connection for all streams, kept open: they ask every second.
+std::unique_ptr<Graph>& shared() {
   static std::unique_ptr<Graph> g;
   if (!g || !g->ok()) g = std::make_unique<Graph>();
+  return g;
+}
+}  // namespace
+
+SoundPick pickOutput(const std::string& chosen) {
+  auto& g = shared();
+  if (!g->ok()) return {chosen, "", false, ""};
+  const Node* best = nullptr;
+  bool ownIsDefault = false, onlyOwn = false;
+  SoundPick r;
+  g->lock();
+  const std::string theDefault = g->defaults().second;
+  for (auto& [id, n] : g->nodes) {
+    if (n.mediaClass != "Audio/Sink" && n.mediaClass != "Audio/Duplex") continue;
+    if (!chosen.empty() && n.name == chosen) r.id = n.name, r.label = n.label;
+    if (isOwn(n.name)) {
+      onlyOwn = true;
+      ownIsDefault |= n.name == theDefault;
+    } else if (!best || n.name == theDefault || (best->name != theDefault && n.priority > best->priority)) {
+      best = &n;
+    }
+  }
+  if (r.id.empty()) {
+    r.missing = !chosen.empty();
+    if (best) r.label = best->label;
+    if (best && ownIsDefault) r.id = best->name;  // otherwise the system may choose and move it
+    if (!best) r.problem = onlyOwn ? "The only speaker here is KK Caster's own, and that would echo." : "This computer has no speakers.";
+  }
+  g->unlock();
+  return r;
+}
+
+SoundPick pickInput(const std::string& chosen) {
+  auto& g = shared();
   // Without PipeWire there are no virtual microphones of ours either.
   if (!g->ok()) return {chosen, chosen, false, ""};
 
@@ -313,9 +344,9 @@ SoundInput pickInput(const std::string& chosen) {
   const Node* byDefault = nullptr;
   const Node* best = nullptr;
   bool onlyOwn = false;
-  SoundInput r;
+  SoundPick r;
   g->lock();
-  const std::string theDefault = g->defaultInput();
+  const std::string theDefault = g->defaults().first;
   for (auto& [id, n] : g->nodes) {
     const bool source = isSource(n), sink = n.mediaClass == "Audio/Sink" || n.mediaClass == "Audio/Duplex";
     if (!source && !sink) continue;
@@ -347,7 +378,7 @@ bool virtualDevicesSupported() { return true; }
 std::unique_ptr<VirtualDevice> makeVirtualDevice(const VirtualDeviceWish& w, std::string& error) {
   auto d = std::make_unique<PipeWireDevice>();
   if (!d->ok()) return error = "A virtual device needs PipeWire, and it doesn't answer.", nullptr;
-  if (!d->make(safeName(w.name), w.microphone, w.channels, w.stream, w.alsoSpeakers, error)) return nullptr;
+  if (!d->make(safeName(w.name), w.microphone, w.channels, w.alsoSpeakers, error)) return nullptr;
   return d;
 }
 
