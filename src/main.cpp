@@ -27,6 +27,9 @@
 #include "platform/tray.h"
 #include "ui/app.h"
 #ifdef __linux__
+#ifdef __GLIBC__
+#include <malloc.h>
+#endif
 #include "platform/linux_glib.h"
 #endif
 #ifdef _WIN32
@@ -95,6 +98,12 @@ LRESULT CALLBACK noticeEnd(HWND w, UINT m, WPARAM a, LPARAM b) {
 }  // namespace
 
 int main(int argc, char** argv) {
+#ifdef __GLIBC__
+  // By default every thread keeps freed memory to itself. Streams have dozens of threads and large
+  // pictures, so the program would grow with every restart of a stream.
+  mallopt(M_ARENA_MAX, 2);
+  mallopt(M_MMAP_THRESHOLD, 4 << 20);  // large pictures go straight back to the system
+#endif
   bool hidden = false;
   for (int i = 1; i < argc; ++i) {
     if (!std::strcmp(argv[i], "--hidden")) hidden = true;
