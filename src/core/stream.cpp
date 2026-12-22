@@ -33,12 +33,14 @@ void setText(GstElement* e, const char* p, const std::string& v) {
 
 // The names other programs and saved mixer settings know a sound stream by.
 // `onlyThis`: when the device goes away, stop instead of moving to whatever is the default then.
+// Not with node.dont-fallback: WirePlumber 0.5 then refuses devices it can't link at once, such as
+// the cleaned microphone of PipeWire's echo canceller.
 void nameSound(GstElement* e, const std::string& name, bool onlyThis = false) {
   if (!e) return;
   setText(e, "client-name", name);
   if (hasProperty(e, "stream-properties")) {
     GstStructure* s = gst_structure_new("props", "media.name", G_TYPE_STRING, name.c_str(), nullptr);
-    if (onlyThis) gst_structure_set(s, "node.dont-fallback", G_TYPE_STRING, "true", nullptr);
+    if (onlyThis) gst_structure_set(s, "node.dont-reconnect", G_TYPE_STRING, "true", nullptr);
     g_object_set(e, "stream-properties", s, nullptr);
     gst_structure_free(s);
   }
@@ -431,7 +433,11 @@ bool Stream::tick() {
         GError* err = nullptr;
         gchar* debug = nullptr;
         fatal ? gst_message_parse_error(m, &err, &debug) : gst_message_parse_warning(m, &err, &debug);
-        logf("%s: %s: %s (%s)", cfg_.name.c_str(), fatal ? "error" : "warning", err->message, debug ? debug : "");
+        // Without a network every packet gives the same warning; once a minute is enough for the log
+        if (fatal || lastWarning_ != err->message || now - warnedAt_ > 60) {
+          logf("%s: %s: %s (%s)", cfg_.name.c_str(), fatal ? "error" : "warning", err->message, debug ? debug : "");
+          if (!fatal) lastWarning_ = err->message, warnedAt_ = now;
+        }
         if (fatal && failure.empty()) failure = explain(err, debug, cfg_);
         g_error_free(err);
         g_free(debug);
@@ -501,6 +507,14 @@ bool Stream::tick() {
     bytesSeen_ = bytes, framesSeen_ = frames, lastSecond_ = now;
     stats_.history.push_back(static_cast<float>(stats_.kbps));
     if (stats_.history.size() > 60) stats_.history.pop_front();
+    // A device that went away while this one started: the sound system took its default instead.
+    if (moving && state_ == State::Starting && cfg_.kind == Kind::SendSound && !input_.id.empty()) {
+      gchar* current = nullptr;
+      if (Element in = child(pipe_, "src"); in && hasProperty(in.get(), "current-device")) g_object_get(in.get(), "current-device", &current, nullptr);
+      const bool echo = current && input_.id != current && isOwnDevice(current);
+      g_free(current);
+      if (echo) return broke("The microphone went away.", true), true;
+    }
     if (moving) {
       if (!everLive_ || state_ == State::Starting) liveSince_ = now;
       everLive_ = true;

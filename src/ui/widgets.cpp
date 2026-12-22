@@ -225,7 +225,7 @@ bool number(const char* id, int* value, int min, int max, const char* unit, floa
     const ImVec2 ts = textSize(unit, 14);
     drawText(ImGui::GetWindowDrawList(), {r1.x - ts.x - px(12), (r0.y + r1.y - ts.y) / 2}, unit, 14, look.theme.ink2);
   }
-  if (ImGui::IsItemDeactivatedAfterEdit()) *value = std::clamp(*value, min, max);
+  if (ImGui::IsItemDeactivatedAfterEdit()) *value = std::clamp(*value, min, max), changed = true;
   for (int dir : {-1, 1}) {
     ImGui::SameLine(0, gap);
     ImGui::PushID(dir);

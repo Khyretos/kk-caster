@@ -4,6 +4,7 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <optional>
 #include <string>
 #include <thread>
 
@@ -58,16 +59,28 @@ struct Tone {
   ~Tone() { gst_element_set_state(pipe, GST_STATE_NULL), gst_object_unref(pipe); }
 };
 
+// With PipeWire 1.0 the made-up speaker sometimes goes silent for everyone, also for other programs.
+// Then what a stream records says nothing about the stream.
+static bool toneIsHeard() {
+  return std::system("command -v parec >/dev/null || exit 0; test $(timeout 1 parec -d kktest.monitor | tr -d '\\0' | head -c 9 | wc -c) -gt 0") == 0;
+}
+
 static void sound(int port, const char* codec, int channels, int rate) {
   StreamConfig a = defaults(Kind::SendSound), b = defaults(Kind::ReceiveSound);
   a.codec = b.codec = codec, a.channels = b.channels = channels, a.sampleRate = b.sampleRate = rate;
   a.host = "127.0.0.1", a.port = b.port = port, a.name = "sender", b.name = "receiver";
   a.device = "kktest.monitor";
   b.virtualDevice = true, b.virtualName = "KK-Test-Mic-" + std::to_string(port);
-  const Tone tone;
+  std::optional<Tone> tone;
   Stream send(a), get(b);
-  for (Stream* s : {&get, &send}) s->setMeter(true), s->start();
-  run({&send, &get}, 4);
+  for (int i = 0; i < 3; ++i) {
+    tone.emplace();
+    for (Stream* s : {&get, &send}) s->setMeter(true), s->start();
+    run({&send, &get}, 4);
+    if (send.stats().level > 0.3 || toneIsHeard()) break;
+    std::printf("note: nobody hears the tone, once more\n");
+    send.stop(), get.stop(), tone.reset();
+  }
   const std::string name = std::string("sound ") + codec + " " + std::to_string(channels) + " channels " + std::to_string(rate);
   check(send.state() == State::Live && send.stats().level > 0.3, (name + ": sender").c_str(), send);
   check(get.state() == State::Live && get.stats().level > 0.3, (name + ": receiver").c_str(), get);
@@ -135,6 +148,62 @@ static void echo() {
   check(send.state() == State::Retrying && send.message().find("own") != std::string::npos, "no other microphone left", send);
 }
 
+// A microphone that PipeWire's echo canceller cleaned, as people set up in their sound settings.
+// It is virtual, but not ours, so it is recorded like any other. Changes the default too.
+static void cleaned() {
+  auto pactl = [](const std::string& what) { return std::system(("pactl " + what + " >/dev/null").c_str()) == 0; };
+  auto clean = [](const std::string& name) {  // gives the number to take it away with
+    std::string number;
+    if (FILE* p = popen(("pactl load-module module-echo-cancel aec_method=null source_name=" + name + " sink_name=" + name +
+                         "_speakers source_master=kktest.monitor sink_master=kk_elsewhere").c_str(), "r")) {
+      char text[32] = "";
+      if (std::fgets(text, sizeof text, p)) number = text;
+      pclose(p);
+    }
+    return number;
+  };
+  if (!pactl("load-module module-null-sink sink_name=kk_elsewhere")) return void(std::printf("skipped: no pactl\n"));
+  const std::string first = clean("kk_clean");
+  if (first.empty() || clean("kk_clean_too").empty()) return void(std::printf("skipped: no echo canceller\n"));
+  pactl("load-module module-null-sink media.class=Audio/Source/Virtual sink_name=kk_plain");
+  const Tone tone;
+  StreamConfig in = defaults(Kind::ReceiveSound), a = defaults(Kind::SendSound), b;
+  in.name = "from-other", in.port = 5661, in.virtualDevice = true, in.virtualName = "KK-Own-Mic";
+  a.name = "follows", a.host = "127.0.0.1", a.port = 5662;
+  b = a, b.name = "chosen", b.port = 5663, b.device = "kk_clean";
+  Stream get(in), follows(a), chosen(b);
+  auto wait = [&](double seconds) { run({&get, &follows, &chosen}, seconds); };
+  auto records = [&](Stream& s, const char* what, const std::string& device, bool sound = true) {
+    const bool heard = s.stats().level > 0.3;
+    const bool silentForAll = sound && !heard && !toneIsHeard();
+    if (silentForAll) std::printf("note: nobody hears the tone now\n");
+    check(s.state() == State::Live && s.input().id == device && (heard == sound || silentForAll), (what + (": " + s.input().id)).c_str(), s);
+  };
+  pactl("set-default-source kk_clean");
+  for (Stream* s : {&get, &follows, &chosen}) s->setMeter(true), s->start();
+  wait(4);
+  records(follows, "a cleaned microphone is the default", "kk_clean");
+  records(chosen, "a cleaned microphone is chosen", "kk_clean");
+  pactl("set-default-source kk_clean_too");
+  wait(4);
+  records(follows, "the default changed to another one", "kk_clean_too");
+  records(chosen, "the chosen one stays", "kk_clean");
+  pactl("set-default-source kk_plain");
+  wait(4);
+  records(follows, "the default changed to a silent one", "kk_plain", false);
+  pactl("set-default-source KK-Own-Mic");
+  pactl("unload-module " + first.substr(0, first.find('\n')));
+  wait(5);
+  check(chosen.state() == State::Live && chosen.input().missing && chosen.input().id.rfind("kk_", 0) == 0,
+        ("the chosen one went away: " + chosen.input().id).c_str(), chosen);
+  check(follows.state() == State::Live && follows.input().id.rfind("kk_", 0) == 0, ("our own became the default: " + follows.input().id).c_str(), follows);
+  clean("kk_clean");
+  pactl("set-default-source kk_clean");
+  wait(5);
+  records(chosen, "the chosen one came back", "kk_clean");
+  records(follows, "it is the default again", "kk_clean");
+}
+
 // The sound system goes away and comes back, for example after an update. Only in tests/session.sh.
 static void restart() {
   const char* session = std::getenv("KK_TEST_SESSION");
@@ -173,6 +242,7 @@ int main(int argc, char** argv) {
   if (group == "opus-surround") sound(5621, "opus", 6, 48000), sound(5621, "opus", 8, 48000);
   if (group == "aac") sound(5622, "aac", 2, 48000), sound(5622, "aac", 2, 44100), sound(5622, "aac", 6, 48000);
   if (group == "echo") echo();
+  if (group == "cleaned") cleaned();
   if (group == "restart") restart();
   waitForStops();
   std::printf(failures ? "%d failed\n" : "all passed\n", failures);

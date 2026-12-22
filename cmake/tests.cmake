@@ -21,7 +21,7 @@ endif()
 add_executable(ui_test tests/ui_test.cpp src/platform/linux_tray.cpp ${KK_WINDOW_SOURCES})
 kk_window_target(ui_test)
 target_compile_definitions(ui_test PRIVATE IMGUI_ENABLE_TEST_ENGINE)
-foreach(group new-screen sizes sound menu themes live crash taken-over)
+foreach(group new-screen sizes sound limits menu themes live crash taken-over)
   add_test(NAME window-${group} COMMAND ui_test ${group})
 endforeach()
 
@@ -39,10 +39,10 @@ if(KK_SESSION_TESTS)
     add_test(NAME program-${part} COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/tests/program_test.py $<TARGET_FILE:kk-caster> ${part})
     set_tests_properties(program-${part} PROPERTIES RUN_SERIAL ON TIMEOUT 180)  # there is one tray
   endforeach()
-  foreach(group opus opus-surround aac echo restart)
+  foreach(group opus opus-surround aac echo cleaned restart)
     add_test(NAME ${group} COMMAND stream_test ${group})
   endforeach()
-  # These two change the default device and restart the sound system, so nothing else may run then
-  set_tests_properties(echo restart PROPERTIES RUN_SERIAL ON)
+  # These change the default device and restart the sound system, so nothing else may run then
+  set_tests_properties(echo cleaned restart PROPERTIES RUN_SERIAL ON)
   add_test(NAME window-live-sound COMMAND ui_test live-sound)
 endif()

@@ -20,10 +20,11 @@ if [ "${KK_TEST_SESSION:-}" != inside ]; then
 fi
 
 # Each one starts again when it ends, so that a test can restart the sound system. The libraries
-# under test are not for them.
+# under test are not for them. KK_SOUND_ENV="PATH=... LD_LIBRARY_PATH=..." takes another PipeWire
+# and WirePlumber than the installed ones.
 keep() {
   while [ -d "$XDG_RUNTIME_DIR/on" ]; do
-    env -u LD_LIBRARY_PATH -u SPA_PLUGIN_DIR -u PIPEWIRE_MODULE_DIR -u PIPEWIRE_CONFIG_DIR "$1" >>"$XDG_RUNTIME_DIR/$1.log" 2>&1 &
+    env -u LD_LIBRARY_PATH -u SPA_PLUGIN_DIR -u PIPEWIRE_MODULE_DIR -u PIPEWIRE_CONFIG_DIR ${KK_SOUND_ENV:-} "$1" >>"$XDG_RUNTIME_DIR/$1.log" 2>&1 &
     echo $! >"$XDG_RUNTIME_DIR/$1.pid"
     wait $! || true
     sleep 0.2
@@ -34,8 +35,19 @@ keep pipewire &
 for i in $(seq 50); do [ -S "$XDG_RUNTIME_DIR/pipewire-0" ] && break; sleep 0.1; done
 keep wireplumber &
 keep pipewire-pulse &
-for i in $(seq 100); do pactl info >/dev/null 2>&1 && break; sleep 0.1; done
-pactl load-module module-null-sink sink_name=kktest >/dev/null
+# A default can only be set once WirePlumber is ready. On a busy computer it sometimes never is, and
+# then nobody gets any sound: start it again.
+made=
+for i in $(seq 40); do
+  [ -n "$made" ] || made=$(timeout 2 pactl load-module module-null-sink sink_name=kktest 2>/dev/null) || made=
+  [ -n "$made" ] && timeout 2 pactl set-default-sink kktest 2>/dev/null && ready=yes && break
+  if [ $((i % 20)) = 0 ]; then
+    for p in wireplumber pipewire-pulse; do kill "$(cat "$XDG_RUNTIME_DIR/$p.pid")" 2>/dev/null || true; done
+    made=
+  fi
+  sleep 0.3
+done
+[ -n "${ready:-}" ] || { echo "The sound system of the tests doesn't start"; cat "$XDG_RUNTIME_DIR"/*.log; }
 
 status=0
 "$@" || status=$?

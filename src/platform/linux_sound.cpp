@@ -300,6 +300,8 @@ std::vector<AudioDevice> listAudioDevices(bool inputs) {
   return out;
 }
 
+bool isOwnDevice(const std::string& name) { return isOwn(name); }
+
 SoundInput pickInput(const std::string& chosen) {
   // One connection for all streams, kept open: they ask every second.
   static std::unique_ptr<Graph> g;

@@ -321,6 +321,37 @@ void soundStreams() {
   d.click("save");
   s = d.saved();
   CHECK(s.streams.size() == 2 && s.streams[1].name == "Renamed" && s.streams[1].virtualDevice);
+
+  // Copies get names of their own, also the one other programs see
+  for (int i = 0; i < 2; ++i) d.click("more", 0), d.click("Make a copy"), d.click("save");
+  s = d.saved();
+  CHECK(s.streams.size() == 4 && s.streams[2].virtualName == "My-Mic-copy" && s.streams[3].virtualName == "My-Mic-copy-2");
+  d.click("edit", 3);
+  d.type("##vname", "My-Mic");
+  d.click("save");
+  CHECK(d.there("cancel"));  // that one is taken
+  d.escape();
+  CHECK(d.saved().streams[3].virtualName == "My-Mic-copy-2");
+}
+
+// Whatever is typed in a number field, what is kept stays within its limits
+void limits() {
+  Desk d(with({stream(Kind::SendScreen, "Picture", 5700), stream(Kind::ReceiveSound, "Mic", 5704)}));
+  for (size_t card = 0; card < 2; ++card) {
+    d.click("edit", card);
+    d.click("Advanced");
+    const size_t fields = d.places("##n").size();
+    CHECK(fields > 1);
+    for (size_t i = 0; i < fields; ++i) d.type("##n", i % 2 ? "100000" : "-5", i);
+    d.click("save");
+    CHECK(!d.there("cancel"));
+  }
+  auto within = [](int value, int low, int high) { return value == low || value == high; };
+  const Store s = d.saved();
+  const StreamConfig &screen = s.streams[0], &mic = s.streams[1];
+  CHECK(within(screen.port, 1024, 65535) && within(mic.port, 1024, 65535));
+  CHECK(within(screen.videoKbps, 1000, 200000) && within(screen.socketBuffer, 0, 64 << 20));
+  CHECK(within(mic.delayMs, 0, 5000) && within(mic.outputDelayMs, 0, 5000) && within(mic.socketBuffer, 0, 64 << 20));
 }
 
 void cardMenu() {
@@ -489,6 +520,7 @@ int main(int argc, char** argv) {
   if (!SDL_Init(SDL_INIT_VIDEO)) return std::printf("no window: %s\n", SDL_GetError()), 1;
   const std::pair<const char*, void (*)()> all[] = {
       {"new-screen", newScreenStream}, {"sizes", sizesAndNumbers}, {"sound", soundStreams},  {"menu", cardMenu},     {"themes", themes},
+      {"limits", limits},
       {"live", liveStreams},           {"live-sound", liveSound},  {"crash", afterACrash},   {"taken-over", takenOver}};
   for (auto& [name, f] : all)
     if (argc < 2 || std::string(argv[1]) == name) f();

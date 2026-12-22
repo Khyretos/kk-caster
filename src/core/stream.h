@@ -103,6 +103,8 @@ class Stream {
   std::shared_ptr<Tap> tap_;
 
   double launchedAt_ = 0, liveSince_ = 0, lastSecond_ = 0, lastKey_ = 0, retryAt_ = 0;
+  std::string lastWarning_;  // and when it was written down
+  double warnedAt_ = 0;
   int retries_ = 0;
   uint64_t bytesSeen_ = 0, framesSeen_ = 0, framesAtKey_ = 0;
   bool everLive_ = false;

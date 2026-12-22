@@ -53,6 +53,7 @@ struct SoundInput {
 // `chosen` empty: the system's default. Never one of our own virtual microphones, unless it was
 // chosen: what another computer sends would go straight back to it.
 SoundInput pickInput(const std::string& chosen);
+bool isOwnDevice(const std::string& name);
 
 bool virtualDevicesSupported();
 // A device made for one stream; it's gone when this object is.

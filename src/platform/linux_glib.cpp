@@ -9,7 +9,7 @@ namespace kk {
 namespace {
 std::mutex gMutex;
 GMainLoop* gLoop = nullptr;
-std::thread gThread;
+std::thread& gThread = *new std::thread;  // never destroyed: when the desktop goes away, Xlib calls exit()
 }  // namespace
 
 void onGlib(std::function<void()> f) {

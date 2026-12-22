@@ -65,13 +65,14 @@ std::string address(const StreamConfig& c) {
   if (isSend(c.kind)) return "To " + (c.host.empty() ? "nobody yet" : c.host) + ", port " + port + (isVideo(c.kind) ? "" : ", " + soundFormat(c));
   return "On port " + port + (c.host.empty() ? "" : " of " + c.host);
 }
+std::string deviceName(const StreamConfig& c) { return c.virtualName.empty() ? c.name : c.virtualName; }
 std::string details(const StreamConfig& c, const Stream& s) {
   if (c.kind == Kind::ReceiveScreen) return "H.264, waits " + std::to_string(c.delayMs) + " ms for late data";
   if (c.kind == Kind::SendScreen) {
     const std::string size = c.width ? std::to_string(c.width) + " x " + std::to_string(c.height) : "Original size";
     return size + ", up to " + std::to_string(c.fps) + " fps" + (s.encoderLabel().empty() ? "" : ", " + s.encoderLabel());
   }
-  const std::string own = c.virtualName.empty() ? c.name : c.virtualName;
+  const std::string own = deviceName(c);
   if (c.kind == Kind::ReceiveSound) return soundFormat(c) + (c.virtualDevice ? ", as microphone " + own : "");
   // Sending sound: which device, and whether someone chose it
   if (c.virtualDevice) return "Records its own speaker " + own;
@@ -601,7 +602,17 @@ void App::cardMenu(Card& c) {
     if (menuItem(icon::copy, "Make a copy")) {
       StreamConfig n = s.config();
       n.id = newId();
-      n.name += " copy";
+      // The names other programs see have to be free as well
+      auto taken = [&](const std::string& name) {
+        return std::any_of(cards_.begin(), cards_.end(), [&](auto& c) { return c->stream->config().name == name || deviceName(c->stream->config()) == name; });
+      };
+      auto copyOf = [&](const std::string& name, const char* gap) {
+        std::string free = name + gap + "copy";
+        for (int i = 2; taken(free); ++i) free = name + gap + "copy" + gap + std::to_string(i);
+        return free;
+      };
+      n.name = copyOf(n.name, " ");
+      if (!n.virtualName.empty()) n.virtualName = copyOf(n.virtualName, "-");
       n.port = freePort(n.kind);
       n.restoreToken.clear();
       n.autoStart = false;
@@ -771,11 +782,14 @@ void App::finishEdit(bool start) {
   trim(e.c.host);
   trim(e.c.virtualName);
   if (e.c.name.empty()) e.c.name = freeName(e.c.kind);
+  clamp(e.c);
   e.problem = problemWith(e.c);
   for (auto& c : cards_) {
     const StreamConfig& o = c->stream->config();
     if (o.id == e.c.id) continue;
     if (o.name == e.c.name) e.problem = "Another stream already has this name.";
+    if (!isVideo(o.kind) && !isVideo(e.c.kind) && o.virtualDevice && e.c.virtualDevice && deviceName(o) == deviceName(e.c))
+      e.problem = o.name + " already has a device called " + deviceName(o) + ".";
     if (!isSend(o.kind) && !isSend(e.c.kind) && o.port == e.c.port) e.problem = o.name + " already listens on port " + std::to_string(o.port) + ".";
   }
   if (!e.problem.empty()) return;

@@ -81,6 +81,8 @@ std::vector<AudioDevice> listAudioDevices(bool inputs) {
   return out;
 }
 
+bool isOwnDevice(const std::string&) { return false; }
+
 // The system follows its default by itself here; this only finds the name for people.
 SoundInput pickInput(const std::string& chosen) {
   SoundInput r{chosen, "", false, ""};
