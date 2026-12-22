@@ -28,13 +28,15 @@ jobs:
       - name: Build and test
         if: matrix.system == 'linux'
         run: |
+          tools/build-libraries.sh build-libraries
+          export PKG_CONFIG_PATH="$PWD/build-libraries/lib/pkgconfig"
           cmake -S . -B build -G Ninja
           cmake --build build
           ctest --test-dir build --output-on-failure
       - name: Make the AppImage and start it
         if: matrix.system == 'linux'
         run: |
-          tools/build-appimage.sh dist
+          KK_LIBS="$PWD/build-libraries" tools/build-appimage.sh dist
           APPIMAGE_EXTRACT_AND_RUN=1 dist/KK-Caster-*-x86_64.AppImage --version
       - name: Make the Windows zip
         if: matrix.system == 'windows'

@@ -10,6 +10,7 @@
 #include <cstring>
 
 #include "core/config.h"
+#include "core/crash.h"
 #include "core/log.h"
 #include "core/stream.h"
 #include "icon_16.h"
@@ -27,6 +28,9 @@
 #include "ui/app.h"
 #ifdef __linux__
 #include "platform/linux_glib.h"
+#endif
+#ifdef _WIN32
+#include <windows.h>
 #endif
 
 namespace {
@@ -66,12 +70,27 @@ void usePluginsBeside(const std::string& configDir) {
   if (!base) return;
   const std::string plugins = std::string(base) + "plugins";
   if (!g_file_test(plugins.c_str(), G_FILE_TEST_IS_DIR)) return;
+  const std::string pipewire = std::string(base) + "pipewire";  // Linux
+  if (g_file_test(pipewire.c_str(), G_FILE_TEST_IS_DIR)) {
+    g_setenv("PIPEWIRE_MODULE_DIR", (pipewire + "/modules").c_str(), TRUE);
+    g_setenv("SPA_PLUGIN_DIR", (pipewire + "/spa").c_str(), TRUE);
+    g_setenv("PIPEWIRE_CONFIG_DIR", pipewire.c_str(), TRUE);
+  }
   g_setenv("GST_PLUGIN_SYSTEM_PATH_1_0", plugins.c_str(), TRUE);
   g_setenv("GST_REGISTRY_1_0", (configDir + "/plugins.bin").c_str(), TRUE);
   const std::string scanner = std::string(base) + "gst-plugin-scanner";
   if (g_file_test(scanner.c_str(), G_FILE_TEST_IS_EXECUTABLE)) g_setenv("GST_PLUGIN_SCANNER_1_0", scanner.c_str(), TRUE);
   else g_setenv("GST_REGISTRY_FORK", "no", FALSE);
 }
+
+#ifdef _WIN32
+// Windows ends programs without asking when someone signs out or shuts down. That's no crash.
+WNDPROC gSdlWindow = nullptr;
+LRESULT CALLBACK noticeEnd(HWND w, UINT m, WPARAM a, LPARAM b) {
+  if (m == WM_ENDSESSION && a) kk::closedNormally();
+  return CallWindowProcW(gSdlWindow, w, m, a, b);
+}
+#endif
 
 }  // namespace
 
@@ -91,6 +110,11 @@ int main(int argc, char** argv) {
       })) {
     std::puts("KK Caster is already running; its window is opened.");
     return 0;
+  }
+  const bool crashed = kk::crashedLastTime(dir);
+  if (crashed) {
+    kk::logf("the program crashed last time, so no stream starts by itself now");
+    hidden = false;  // say so in the window
   }
   usePluginsBeside(dir);
   GError* err = nullptr;
@@ -127,6 +151,10 @@ int main(int argc, char** argv) {
     SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "KK Caster", SDL_GetError(), nullptr);
     return 1;
   }
+#ifdef _WIN32
+  if (auto* w = static_cast<HWND>(SDL_GetPointerProperty(SDL_GetWindowProperties(window), SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr)))
+    gSdlWindow = reinterpret_cast<WNDPROC>(SetWindowLongPtrW(w, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(noticeEnd)));
+#endif
   SDL_SetRenderVSync(renderer, 1);
   // The size in design pixels stays the same on every screen; `density` is what the system already does itself.
   auto uiScale = [&] {
@@ -156,7 +184,8 @@ int main(int argc, char** argv) {
                   {trayIcon(icon_16, sizeof icon_16), trayIcon(icon_22, sizeof icon_22), trayIcon(icon_24, sizeof icon_24),
                    trayIcon(icon_32, sizeof icon_32), trayIcon(icon_48, sizeof icon_48), trayIcon(icon_64, sizeof icon_64)});
   if (!hidden) SDL_ShowWindow(window);
-  app->startAutomatic();
+  if (crashed) app->explainCrash();
+  else app->startAutomatic();
 
   bool open = !hidden, occluded = false;
   int frames = 3;  // ImGui needs a few to settle after every change
@@ -242,6 +271,7 @@ int main(int argc, char** argv) {
   }
 
   kk::logf("closing");
+  kk::closedNormally();
   SDL_HideWindow(window);
   app.reset();
   kk::setWaker(nullptr);

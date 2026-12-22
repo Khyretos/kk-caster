@@ -21,6 +21,7 @@ class App {
   ~App();
 
   void startAutomatic();
+  void explainCrash();  // instead of startAutomatic
   // Moves the streams along. True when the window should be drawn again.
   bool tick();
   // `shown`: somebody can see the window. Live views and meters only run then.
@@ -70,6 +71,8 @@ class App {
   void viewer();
   void connectHelp();
   void toast();
+  void openOutside(const char* uri);
+  bool wantsStart() const;  // is there a stream that starts with the app?
   void colors();
   void chooseTheme(const std::string& name);
 
@@ -104,6 +107,7 @@ class App {
   std::optional<StreamConfig> removed_;
   size_t removedFrom_ = 0;
   bool removedWasRunning_ = false;
+  bool offerStart_ = false;  // after a crash: a button that starts the streams after all
 
   Theme theme_;
   bool themed_ = false, shown_ = false;

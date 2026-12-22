@@ -32,10 +32,11 @@ else()
 endif()
 
 find_package(PkgConfig REQUIRED)
-pkg_check_modules(GST REQUIRED IMPORTED_TARGET gstreamer-1.0>=1.20 gstreamer-app-1.0 gstreamer-video-1.0 glib-2.0)
+# Older versions crash on screens and graphics cards. tools/build-libraries.sh makes the right one.
+pkg_check_modules(GST REQUIRED IMPORTED_TARGET gstreamer-1.0>=1.28 gstreamer-app-1.0 gstreamer-video-1.0 glib-2.0)
 
 # ---- Streaming, without a window ----------------------------------------------
-add_library(kk-core STATIC src/core/config.cpp src/core/log.cpp src/core/pipeline.cpp src/core/stream.cpp src/platform/post.cpp)
+add_library(kk-core STATIC src/core/config.cpp src/core/crash.cpp src/core/log.cpp src/core/pipeline.cpp src/core/stream.cpp src/platform/post.cpp)
 target_include_directories(kk-core PUBLIC src)
 target_link_libraries(kk-core PUBLIC PkgConfig::GST nlohmann_json::nlohmann_json)
 if(WIN32 OR APPLE)

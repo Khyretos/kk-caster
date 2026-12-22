@@ -1,10 +1,17 @@
 // Tests without a screen, a sound card or a window.
 #include <glib.h>
+#include <glib/gstdio.h>
+#ifndef _WIN32
+#include <sys/wait.h>
+#include <unistd.h>
+#endif
 
 #include <cstdio>
+#include <cstdlib>
 #include <string>
 
 #include "core/config.h"
+#include "core/crash.h"
 #include "core/pipeline.h"
 
 using namespace kk;
@@ -113,7 +120,32 @@ static void otherPlayers() {
   CHECK(contains(incomingCaps(c, 97), "payload=97"));
 }
 
+#ifndef _WIN32
+static void crashIsRemembered() {
+  gchar* dir = g_dir_make_tmp("kk-caster-XXXXXX", nullptr);
+  auto run = [&](bool crash) {
+    if (const pid_t p = fork(); p > 0) {
+      int status = 0;
+      waitpid(p, &status, 0);
+      return WIFSIGNALED(status) ? -1 : WEXITSTATUS(status);
+    }
+    const int before = crashedLastTime(dir);
+    if (crash) std::abort();
+    _exit(before);
+  };
+  CHECK(run(false) == 0);
+  CHECK(run(true) == -1);  // still ends as a crash for the system
+  CHECK(run(false) == 1);
+  CHECK(run(false) == 0);  // only once
+  g_rmdir(dir);
+  g_free(dir);
+}
+#endif
+
 int main() {
+#ifndef _WIN32
+  crashIsRemembered();
+#endif
   settingsSurviveSaving();
   damagedSettings();
   takesOverQtCaster();

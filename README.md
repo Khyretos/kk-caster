@@ -29,7 +29,7 @@ Version 1 was called Qt-Caster. This is a complete rebuild.
 
 - **See your streams.** The live view uses the picture that is being sent, not a second recording.
 - **Also for Windows and macOS,** not only for Linux.
-- **One small program.** No Qt, no helper processes, nothing left behind after a crash.
+- **One small program.** No Qt, no helper processes, nothing left behind after a crash, and a stream that crashes it can't do so at every start.
 - **Repairs itself:** a lost connection, a missing sound device or a port in use is explained in plain words and tried again.
 - **Picks the best encoder itself:** NVIDIA, AMD, Intel, Apple, or the processor. You can still choose.
 - **Late viewers get a picture** within two seconds, also when nothing moves on the screen.
@@ -73,7 +73,11 @@ Used Qt-Caster before? Your pinned streams are taken over the first time. The ol
 
 With Docker, for any system: `packaging/build.sh linux windows macos`. The result is in `dist/`.
 
-Without Docker you need CMake 3.24, Ninja, GCC 13 or Clang 16, and GStreamer 1.20 or newer. All packages for Ubuntu 24.04 are in [ubuntu-packages.txt](packaging/ubuntu-packages.txt).
+Without Docker you need CMake 3.24, Ninja, GCC 13 or Clang 16, and GStreamer 1.28 or newer. All packages for Ubuntu 24.04 are in [ubuntu-packages.txt](packaging/ubuntu-packages.txt). Is the GStreamer of your system older? Then first run:
+
+```bash
+tools/build-libraries.sh build-libraries && export PKG_CONFIG_PATH=$PWD/build-libraries/lib/pkgconfig
+```
 
 ```bash
 cmake -B build -G Ninja && cmake --build build && ctest --test-dir build

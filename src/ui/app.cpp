@@ -137,11 +137,30 @@ App::~App() {
   SDL_DestroyTexture(logo_);
 }
 
+// Other programs must not use the PipeWire parts that came with ours.
+void App::openOutside(const char* uri) {
+  std::vector<std::pair<const char*, std::string>> own;
+  for (const char* name : {"PIPEWIRE_MODULE_DIR", "SPA_PLUGIN_DIR", "PIPEWIRE_CONFIG_DIR"})
+    if (const char* v = g_getenv(name)) own.push_back({name, v}), g_unsetenv(name);
+  SDL_OpenURL(uri);
+  for (auto& [name, value] : own) g_setenv(name, value.c_str(), TRUE);
+}
+
 void App::startAutomatic() {
   if (store_.imported) return;
   for (auto& c : cards_)
     if (c->stream->config().autoStart) c->stream->start();
   refreshTray();
+}
+
+bool App::wantsStart() const {
+  return std::any_of(cards_.begin(), cards_.end(), [](auto& c) { return c->stream->config().autoStart; });
+}
+
+void App::explainCrash() {
+  const bool offer = wantsStart();
+  say(offer ? "KK Caster crashed last time, so your streams didn't start by themselves." : "KK Caster crashed last time.");
+  offerStart_ = offer;
 }
 
 void App::save() {
@@ -154,6 +173,7 @@ void App::say(std::string text, bool undo) {
   toast_ = std::move(text);
   toastUntil_ = nowSeconds() + (undo ? 9 : 6);
   if (!undo) removed_.reset();
+  offerStart_ = false;
 }
 
 App::Card* App::find(const std::string& id) {
@@ -185,7 +205,8 @@ bool App::tick() {
   }
   if (dirty) save();
   refreshTray();
-  if (!toast_.empty() && nowSeconds() > toastUntil_) toast_.clear(), removed_.reset(), changed = true;
+  if (offerStart_ && anyRunning()) offerStart_ = false, toast_.clear(), changed = true;
+  if (!toast_.empty() && !offerStart_ && nowSeconds() > toastUntil_) toast_.clear(), removed_.reset(), changed = true;
   return changed;
 }
 
@@ -377,7 +398,7 @@ void App::header() {
     if (menuItem(nullptr, "Movement", store_.settings.motion)) store_.settings.motion = !store_.settings.motion, save();
     if (menuItem(icon::folder_open, "Open the log folder")) {
       gchar* uri = g_filename_to_uri(dir_.c_str(), nullptr, nullptr);
-      if (uri) SDL_OpenURL(uri);
+      if (uri) openOutside(uri);
       g_free(uri);
     }
     ImGui::PopStyleVar();
@@ -1100,7 +1121,7 @@ void App::toast() {
   const ImGuiViewport* vp = ImGui::GetMainViewport();
   const bool undo = removed_.has_value();
   const ImVec2 ts = textSize(toast_.c_str(), 15);
-  const float h = px(48), w = ts.x + px(36) + (undo ? px(96) : 0);
+  const float h = px(48), w = ts.x + px(36) + (undo ? px(96) : offerStart_ ? px(136) : 0);
   ImGui::SetNextWindowPos({vp->Pos.x + vp->Size.x / 2, vp->Pos.y + vp->Size.y - px(20)}, ImGuiCond_Always, {0.5f, 1});
   ImGui::SetNextWindowSize({w, h});
   ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
@@ -1119,6 +1140,13 @@ void App::toast() {
       removed_.reset();
       toast_.clear();
       save();
+    }
+  } else if (offerStart_) {
+    ImGui::SetCursorScreenPos({p.x + w - px(128), p.y + px(7)});
+    if (button("start-all", icon::play, "Start them", {px(120), px(34)}, Style::Primary)) {
+      offerStart_ = false;
+      toast_.clear();
+      startAutomatic();
     }
   }
   ImGui::End();
