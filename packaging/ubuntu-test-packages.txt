@@ -1,0 +1,11 @@
+dbus
+gcovr
+gstreamer1.0-pipewire
+gstreamer1.0-plugins-base
+gstreamer1.0-plugins-good
+gstreamer1.0-tools
+pipewire
+pipewire-pulse
+pulseaudio-utils
+python3-gi
+wireplumber

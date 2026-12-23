@@ -1,0 +1,7 @@
+gstreamer-ext-runtime==1.28.10 --hash=sha256:fba1e4a34583d4b5a00f4c9bdabd026dbfad6b1ebaf6aaa2d55a40b7865a607e
+gstreamer-libs==1.28.10 --hash=sha256:5fb9913e8db95090d95782785f64e8f24abe5295f65dd92448b8cfa1f862a495
+gstreamer-plugins==1.28.10 --hash=sha256:39b4ed217cc6db5a486aafaf3e294b5dab96d30904c0e81cbb750203eefebc99
+gstreamer-plugins-gpl==1.28.10 --hash=sha256:5d3043d3c454e8c2354044a1d9037bad259bf88f20e557c20b786a4d9aaa6364
+gstreamer-plugins-gpl-restricted==1.28.10 --hash=sha256:f105550ae5c46a937aa3618a94edf4b4ba16ce6daf587d593957280ba132cd9b
+gstreamer-plugins-libs==1.28.10 --hash=sha256:d88b983d6a1d20a320252a70629ee92583d1d0dca17741c7ae1bb83a50b0d5e0
+gstreamer-plugins-restricted==1.28.10 --hash=sha256:b309cb960927b1699c8f9752ca1a8e4f8654475c74aa160ed234482ba6b8438e

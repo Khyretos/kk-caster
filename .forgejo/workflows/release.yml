@@ -1,0 +1,43 @@
+# A tag such as v2.0.0 makes the downloads for all systems and a release with them.
+name: release
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: https://code.forgejo.org/actions/checkout@v7
+      - name: Build for Linux, Windows and macOS
+        run: packaging/build.sh linux windows macos
+      - name: Upload the files
+        uses: https://code.forgejo.org/forgejo/upload-artifact@v5
+        with:
+          name: kk-caster
+          path: dist/
+          if-no-files-found: error
+      - name: Read the release notes
+        id: notes
+        run: |
+          { echo "text<<END-OF-NOTES"; cat "docs/releases/${GITHUB_REF_NAME}.md" 2>/dev/null || true; echo END-OF-NOTES; } >>"$GITHUB_OUTPUT"
+      - name: Make the release
+        if: startsWith(forgejo.ref, 'refs/tags/v')
+        uses: https://code.forgejo.org/actions/forgejo-release@v2
+        with:
+          direction: upload
+          tag: ${{ forgejo.ref_name }}
+          title: KK Caster ${{ forgejo.ref_name }}
+          release-notes: ${{ steps.notes.outputs.text }}
+          release-dir: dist
+          token: ${{ secrets.GITHUB_TOKEN }}
+      # The tag reaches GitHub through the mirror; the release with the files doesn't.
+      - name: Make the same release on GitHub
+        if: startsWith(forgejo.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GH_RELEASE_TOKEN }}
+        run: |
+          if [ -n "$GH_TOKEN" ]; then tools/release-github.sh "$GITHUB_REF_NAME" dist; else echo "No GH_RELEASE_TOKEN here, so no release on GitHub"; fi
