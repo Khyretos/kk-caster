@@ -14,7 +14,7 @@ FROM tools AS windows-build
 COPY . .
 RUN tools/build-windows.sh /out && rm -r /out/*/
 
-FROM crazymax/osxcross:26.1-r0-ubuntu AS osxcross
+FROM crazymax/osxcross:26.5-r0-ubuntu AS osxcross
 FROM tools AS macos-build
 COPY --from=osxcross /osxcross /osxcross
 COPY . .
