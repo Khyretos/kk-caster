@@ -2,5 +2,14 @@
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": [
     "local>khyretos/renovate"
+  ],
+  "packageRules": [
+    {
+      "description": "Built on an old Ubuntu on purpose: a newer one needs a newer glibc, and the AppImage no longer starts on older systems.",
+      "matchDatasources": ["docker"],
+      "matchPackageNames": ["ubuntu"],
+      "matchUpdateTypes": ["major", "minor"],
+      "enabled": false
+    }
   ]
 }
