@@ -76,7 +76,7 @@ def tray():
     time.sleep(1)
     desk.show_bar()
     check(a.ready(), "the icon comes into a bar that starts later")
-    check(list(desk.menu()) == ["Open KK Caster", "Start In__one", "Quit"], "the menu has every stream")
+    check(list(desk.menu()) == ["Open KK Caster", "Send a screen", "Send sound", "Receive a screen", "Receive sound", "Start In__one", "Quit"], "the menu has every stream")
     icons = desk.property("org.kde.StatusNotifierItem", "IconPixmap")
     check(sorted(i[0] for i in icons) == [16, 22, 24, 32, 48, 64] and all(len(i[2]) == i[0] * i[1] * 4 for i in icons), "the picture is there in every size")
     before = icons
@@ -88,7 +88,7 @@ def tray():
     v = desk_variant
     menu = "com.canonical.dbusmenu"
     first = desk.menu()["Start In__one"]
-    check(len(desk.ask("/MenuBar", menu, "GetGroupProperties", v("(aias)", ([], [])))[0]) == 5, "bars that ask for all items at once")
+    check(len(desk.ask("/MenuBar", menu, "GetGroupProperties", v("(aias)", ([], [])))[0]) == 10, "bars that ask for all items at once")
     check(desk.ask("/MenuBar", menu, "GetProperty", v("(is)", (first, "label"))) == ("Start In__one",), "bars that ask for one item")
     check(desk.ask("/MenuBar", menu, "AboutToShow", v("(i)", (0,))) == (False,), "opening the menu")
     check(desk.ask("/MenuBar", menu, "AboutToShowGroup", v("(ai)", ([0],))) == ([], []), "opening menus together")
@@ -107,6 +107,53 @@ def tray():
     check(again.returncode == 0 and "already running" in again.stdout, "a second start opens the first one")
     desk.choose("Quit")
     check(a.p.wait(30) == 0, "quit from the menu")
+
+
+def hiding():
+    """The menu tells whether the window is there: only then it offers to hide it."""
+    def there():
+        return "Hide window" in desk.menu()
+
+    def hidden():
+        return "Hide window" not in desk.menu()
+
+    desk.show_bar()
+    a = Program([{"id": "a", "kind": "receive-screen", "name": "In", "port": 5840, "autoStart": True}])
+    check(a.ready() and wait(there), "the window opens")
+    desk.choose("Hide window")
+    check(wait(hidden) and "Stop In" in desk.menu(), "it hides, and the stream goes on")
+    desk.click()
+    check(wait(there), "a click on the icon brings it back")
+    desk.choose("Hide window")
+    wait(hidden)
+    desk.choose("Open KK Caster")
+    check(wait(there), "so does the menu")
+    desk.choose("Hide window")
+    wait(hidden)
+    subprocess.run([PROGRAM], env=a.env, stdout=subprocess.DEVNULL, timeout=60)
+    check(wait(there), "and starting it again")
+    desk.choose("Hide window")
+    wait(hidden)
+    desk.choose("Send a screen")
+    check(wait(there), "and a new stream from the menu")
+
+    desk.choose("Hide window")
+    wait(hidden)
+    desk.end_bar()
+    time.sleep(3)
+    check(hidden(), "a bar that restarts changes nothing")
+    check(wait(there), "without an icon the window comes back by itself")
+    desk.draws = False
+    desk.show_bar()
+    time.sleep(1)
+    desk.choose("Hide window")
+    time.sleep(1)
+    check(there(), "it doesn't hide when nobody draws the icon")
+    desk.draw_icons()
+    time.sleep(1)
+    desk.choose("Hide window")
+    check(wait(hidden), "and it does once somebody does")
+    check(a.end() == 0, "a normal end")
 
 
 def permission():
@@ -218,7 +265,7 @@ def options():
 from gi.repository import GLib  # noqa: E402
 
 desk_variant = GLib.Variant
-tests = {"tray": tray, "permission": permission, "original": original, "crash": crash, "options": options}
+tests = {"tray": tray, "hiding": hiding, "permission": permission, "original": original, "crash": crash, "options": options}
 for name in sys.argv[2:] or tests:
     tests[name]()
 print(f"{failures} failed" if failures else "all passed")

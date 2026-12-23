@@ -33,4 +33,5 @@ inline constexpr const char* radio = "\xee\x85\x82";
 inline constexpr const char* folder_open = "\xee\x89\x87";
 inline constexpr const char* palette = "\xee\x87\x9d";
 inline constexpr const char* undo = "\xee\x8a\xa1";
+inline constexpr const char* minus = "\xee\x84\x9c";
 }  // namespace icon

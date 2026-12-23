@@ -38,9 +38,13 @@ class App {
   bool canHide() const { return tray_ && tray_->visible(); }
   void trayChosen(int id);
   void explainTrayOnce();
+  void explainNoTray();
 
   bool quit = false;
-  bool showWindow = false;  // set when the tray asks for it
+  // What the window has to do next
+  enum class Ask { Nothing, Show, Hide, Switch };
+  Ask ask = Ask::Nothing;  // Switch: a click on the tray icon
+  void setOpen(bool open);  // is it on the desktop, or only in the tray?
 
  private:
   struct Card {
@@ -78,6 +82,8 @@ class App {
   void colors();
   void chooseTheme(const std::string& name);
 
+  void beginNew(Kind k);
+  void leaveView();
   void beginEdit(StreamConfig c, bool isNew);
   void finishEdit(bool start);
   void save();
@@ -112,7 +118,7 @@ class App {
   bool offerStart_ = false;  // after a crash: a button that starts the streams after all
 
   Theme theme_;
-  bool themed_ = false, shown_ = false;
+  bool themed_ = false, shown_ = false, open_ = false;
   float scale_ = 0;
   SDL_Texture* glow_ = nullptr;
   SDL_Texture* logo_ = nullptr;

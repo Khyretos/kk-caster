@@ -9,7 +9,8 @@ import time
 from gi.repository import Gio, GLib
 
 XML = """<node>
-<interface name="org.kde.StatusNotifierWatcher"><method name="RegisterStatusNotifierItem"><arg type="s" direction="in"/></method></interface>
+<interface name="org.kde.StatusNotifierWatcher"><method name="RegisterStatusNotifierItem"><arg type="s" direction="in"/></method>
+ <signal name="StatusNotifierHostRegistered"/><property name="IsStatusNotifierHostRegistered" type="b" access="read"/></interface>
 <interface name="org.freedesktop.Notifications"><method name="Notify">
  <arg type="s" direction="in"/><arg type="u" direction="in"/><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="s" direction="in"/>
  <arg type="as" direction="in"/><arg type="a{sv}" direction="in"/><arg type="i" direction="in"/><arg type="u" direction="out"/></method></interface>
@@ -32,6 +33,8 @@ class Desktop:
         self.item = None  # the bus name of the tray icon
         self.node = 0  # the PipeWire node of the made-up screen
         self.sessions = []
+        self.owned = {}
+        self.draws = True  # does something draw the icons that the bar keeps a list of?
         self.bus = Gio.DBusConnection.new_for_address_sync(
             os.environ["DBUS_SESSION_BUS_ADDRESS"],
             Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION, None, None)
@@ -44,10 +47,20 @@ class Desktop:
 
     def own(self, *names):
         for name in names:
-            Gio.bus_own_name_on_connection(self.bus, name, Gio.BusNameOwnerFlags.NONE, None, None)
+            self.owned[name] = Gio.bus_own_name_on_connection(self.bus, name, Gio.BusNameOwnerFlags.NONE, None, None)
 
     def show_bar(self):  # bars often start later than programs
         self.own("org.kde.StatusNotifierWatcher")
+
+    def end_bar(self):
+        Gio.bus_unown_name(self.owned.pop("org.kde.StatusNotifierWatcher"))
+
+    def draw_icons(self):
+        self.draws = True
+        self.bus.emit_signal(None, "/StatusNotifierWatcher", "org.kde.StatusNotifierWatcher", "StatusNotifierHostRegistered", None)
+
+    def click(self):  # on the icon itself
+        self.ask("/StatusNotifierItem", "org.kde.StatusNotifierItem", "Activate", GLib.Variant("(ii)", (0, 0)))
 
     def start_screen(self, width=1280, height=720, pixels_too=False):
         """A made-up screen: a PipeWire node that moves. Most desktops say nothing about the shape of a pixel, pixels_too does."""
@@ -134,4 +147,6 @@ class Desktop:
             invocation.return_value(None)
 
     def get(self, bus, sender, path, interface, name):
+        if name == "IsStatusNotifierHostRegistered":
+            return GLib.Variant("b", self.draws)
         return GLib.Variant("u", {"version": 5, "AvailableSourceTypes": 3, "AvailableCursorModes": 7}[name])

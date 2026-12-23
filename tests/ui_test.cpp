@@ -54,7 +54,13 @@ struct FakeTray : Tray {
   inline static std::vector<TrayItem> menu;
   inline static std::string tip;
   inline static size_t pixels;
-  bool visible() const override { return true; }
+  inline static bool there = true;
+  static std::string label(int id) {
+    for (auto& i : menu)
+      if (i.id == id) return i.label;
+    return {};
+  }
+  bool visible() const override { return there; }
   void update(const std::vector<TrayItem>& m, const std::string& t, const std::vector<TrayIcon>& i) override {
     menu = m, tip = t, pixels = i.empty() ? 0 : i[0].rgba.size();
   }
@@ -435,7 +441,7 @@ void liveStreams() {
   StreamConfig out = stream(Kind::SendScreen, "Out", 5710), in = stream(Kind::ReceiveScreen, "In", 5710);
   out.encoder = "x264", out.width = 640, out.height = 360, out.fps = 30;
   Desk d(with({out, in}));
-  CHECK(FakeTray::tip == "Nothing is streaming" && FakeTray::menu.size() == 6);
+  CHECK(FakeTray::tip == "Nothing is streaming" && FakeTray::label(100) == "Start Out" && FakeTray::label(101) == "Start In");
   CHECK(!d.app->animating() && !d.app->anyRunning());
   d.click("run", 0);
   d.app->trayChosen(101);
@@ -443,7 +449,7 @@ void liveStreams() {
   CHECK(live);
   if (!live) d.picture("/tmp/kk-ui-live.png");
   CHECK(d.app->animating() && d.app->anyRunning());
-  CHECK(FakeTray::menu[2].label == "Stop Out");
+  CHECK(FakeTray::label(100) == "Stop Out");
   CHECK(d.waitFor([&] { return d.places("picture").size() == 2; }));
   for (auto& r : d.places("picture")) CHECK(d.coloursIn(r) > 5);
   d.frame(40);  // long enough for the line with the speed
@@ -472,7 +478,7 @@ void liveStreams() {
   d.app->trayChosen(101);
   CHECK(d.waitFor([&] { return !d.app->anyRunning(); }));
   d.app->trayChosen(1);
-  CHECK(d.app->showWindow);
+  CHECK(d.app->ask == ui::App::Ask::Show);
   d.click("quit");
   CHECK(d.app->quit);
 }
@@ -497,7 +503,7 @@ void afterACrash() {
   d.frame(2);
   CHECK(!d.app->anyRunning());
   d.click("start-all");
-  CHECK(d.app->anyRunning() && FakeTray::menu[2].label == "Stop Auto" && FakeTray::menu[3].label == "Start Manual");
+  CHECK(d.app->anyRunning() && FakeTray::label(100) == "Stop Auto" && FakeTray::label(101) == "Start Manual");
   CHECK(!d.there("start-all"));
 }
 
@@ -505,14 +511,14 @@ void afterACrash() {
 void nothingYet() {
   FakeTray::menu.clear(), FakeTray::tip.clear(), FakeTray::pixels = 0;
   Desk d(with({}));
-  CHECK(FakeTray::menu.size() == 3 && FakeTray::menu.front().label == "Open KK Caster" && FakeTray::menu.back().label == "Quit");
+  CHECK(FakeTray::label(100).empty() && FakeTray::menu.front().label == "Open KK Caster" && FakeTray::menu.back().label == "Quit");
   CHECK(FakeTray::pixels > 0 && !FakeTray::tip.empty());
   d.app->explainTrayOnce();
   d.click("Receive sound");
   d.type("##name", "Music \xc3\xa9");
   d.click("virtual");
   d.click("save");
-  CHECK(FakeTray::menu.size() == 5);
+  CHECK(FakeTray::label(100) == "Start Music \xc3\xa9");
   // Names that become the same for other programs
   d.click("Receive sound");
   d.type("##name", "Music \xc3\xa8");
@@ -522,11 +528,51 @@ void nothingYet() {
   d.escape();
   // Someone else has the name now, so the old one can't come back
   d.click("more"), d.click("Remove");
-  CHECK(FakeTray::menu.size() == 3 && d.there("undo"));
+  CHECK(FakeTray::label(100).empty() && d.there("undo"));
   d.click("Receive sound");
   d.type("##name", "Music \xc3\xa9");
   d.click("save");
   CHECK(!d.there("undo") && d.saved().streams.size() == 1);
+}
+
+// Hiding the window, and what the menu of the tray icon offers. What happens to the window itself is
+// in program_test.py.
+void hiding() {
+  using Ask = ui::App::Ask;
+  Desk d(with({stream(Kind::SendSound, "One", 5750)}));
+  d.app->setOpen(true);
+  CHECK(FakeTray::label(1) == "Open KK Caster" && FakeTray::label(3) == "Hide window");
+  d.click("hide");
+  CHECK(std::exchange(d.app->ask, Ask::Nothing) == Ask::Hide);
+  d.app->trayChosen(3);
+  CHECK(std::exchange(d.app->ask, Ask::Nothing) == Ask::Hide);
+  d.app->setOpen(false);
+  CHECK(FakeTray::label(1) == "Open KK Caster" && FakeTray::label(3).empty());
+
+  // A new stream from the menu opens the window with the form, for each kind
+  const std::pair<int, const char*> kinds[] = {{10, "Send a screen"}, {11, "Send sound"}, {12, "Receive a screen"}, {13, "Receive sound"}};
+  for (auto& [id, label] : kinds) {
+    CHECK(FakeTray::label(id) == label);
+    d.app->trayChosen(id);
+    d.frame(5);
+    CHECK(std::exchange(d.app->ask, Ask::Nothing) == Ask::Show && d.there("cancel"));
+    CHECK(d.there("##host") == (id < 12));
+    d.escape();
+    CHECK(!d.there("cancel"));
+  }
+  // What someone was typing stays
+  d.click("Receive sound");
+  d.type("##name", "Half done");
+  d.app->trayChosen(10);
+  d.frame(5);
+  CHECK(!d.there("##host"));
+  d.click("save");
+  CHECK(d.saved().streams.size() == 2 && d.saved().streams[1].name == "Half done");
+
+  FakeTray::there = false;
+  d.app->explainNoTray();
+  d.frame(2);
+  FakeTray::there = true;
 }
 
 void takenOver() {
@@ -548,7 +594,7 @@ int main(int argc, char** argv) {
   if (!SDL_Init(SDL_INIT_VIDEO)) return std::printf("no window: %s\n", SDL_GetError()), 1;
   const std::pair<const char*, void (*)()> all[] = {
       {"new-screen", newScreenStream}, {"sizes", sizesAndNumbers}, {"sound", soundStreams},  {"menu", cardMenu},     {"themes", themes},
-      {"limits", limits},              {"nothing-yet", nothingYet},
+      {"limits", limits},              {"nothing-yet", nothingYet}, {"hiding", hiding},
       {"live", liveStreams},           {"live-sound", liveSound},  {"crash", afterACrash},   {"taken-over", takenOver}};
   for (auto& [name, f] : all)
     if (argc < 2 || std::string(argv[1]) == name) f();

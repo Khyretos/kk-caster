@@ -16,7 +16,7 @@
 - **Receives both.** Sound can arrive as a microphone that Discord, OBS and other programs can pick (Linux).
 - **Shows what you send:** a small live picture on every stream, large with one click, and moving bars for sound.
 - **Starts by itself:** streams you mark come back every time the app opens.
-- **Stays out of the way** as an icon in the tray.
+- **Stays out of the way** as an icon in the tray: hide the window there or with the button at the top, also on tiling desktops such as Hyprland.
 - **No account, no server, no cloud.** Streams go from one computer to the other.
 
 > Streams are not encrypted. Use KK Caster on a network you trust, or through a VPN.

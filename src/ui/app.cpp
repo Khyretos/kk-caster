@@ -257,9 +257,13 @@ void App::attachTray(std::unique_ptr<Tray> tray, std::vector<TrayIcon> icons) {
   refreshTray();
 }
 
+namespace {
+const Kind kKinds[] = {Kind::SendScreen, Kind::SendSound, Kind::ReceiveScreen, Kind::ReceiveSound};
+}
+
 void App::refreshTray() {
   if (!tray_) return;
-  std::string state;
+  std::string state = open_ ? "open;" : "hidden;";
   int live = 0;
   for (auto& c : cards_) {
     const State s = c->stream->state();
@@ -268,7 +272,11 @@ void App::refreshTray() {
   }
   if (trayState_ == state) return;
   trayState_ = state;
-  std::vector<TrayItem> menu{{1, "Open KK Caster"}, {}};
+  std::vector<TrayItem> menu{{1, "Open KK Caster"}};
+  if (open_) menu.push_back({3, "Hide window"});
+  menu.push_back({});
+  for (int i = 0; i < 4; ++i) menu.push_back({10 + i, std::string(kindTitle(kKinds[i]))});
+  menu.push_back({});
   std::string tip = live == 0 ? "Nothing is streaming" : live == 1 ? "1 stream is live" : std::to_string(live) + " streams are live";
   for (size_t i = 0; i < cards_.size(); ++i) {
     const Stream& s = *cards_[i]->stream;
@@ -296,8 +304,13 @@ void App::refreshTray() {
 }
 
 void App::trayChosen(int id) {
-  if (id == 1) showWindow = true;
+  if (id == 1) ask = Ask::Show;
   if (id == 2) quit = true;
+  if (id == 3) ask = Ask::Hide;
+  if (id >= 10 && id < 14) {
+    ask = Ask::Show;
+    if (!edit_) leaveView(), beginNew(kKinds[id - 10]);  // else someone is still filling in a form
+  }
   if (id >= 100 && id - 100 < static_cast<int>(cards_.size())) {
     Stream& s = *cards_[id - 100]->stream;
     s.running() ? s.stop() : s.start();
@@ -310,6 +323,15 @@ void App::explainTrayOnce() {
   store_.settings.trayHintShown = true;
   save();
   notify("KK Caster keeps running", std::string(anyRunning() ? "Your streams go on. " : "") + "Click the icon next to the clock to open it again.");
+}
+
+void App::explainNoTray() { say("This desktop shows no tray icon, so the window can only be minimized."); }
+
+void App::setOpen(bool open) {
+  if (open_ == open) return;
+  open_ = open;
+  if (!open && fullscreen_) leaveView();
+  refreshTray();
 }
 
 // ---- The window --------------------------------------------------------------------
@@ -377,6 +399,8 @@ void App::header() {
   ImGui::SetCursorScreenPos({right - h, p.y});
   if (iconButton("quit", icon::power, "Stop everything and quit", 40)) quit = true;
   ImGui::SetCursorScreenPos({right - 2 * h - px(8), p.y});
+  if (iconButton("hide", icon::minus, canHide() ? "Hide the window. The icon next to the clock brings it back." : "Minimize", 40)) ask = Ask::Hide;
+  ImGui::SetCursorScreenPos({right - 3 * h - 2 * px(8), p.y});
   if (iconButton("theme", icon::sun_moon, "Look of the window", 40)) ImGui::OpenPopup("themes");
   {
     const std::string t = live ? std::to_string(live) + " live" : "Nothing live";
@@ -420,19 +444,12 @@ void App::header() {
 }
 
 void App::actions() {
-  const Kind kinds[] = {Kind::SendScreen, Kind::SendSound, Kind::ReceiveScreen, Kind::ReceiveSound};
   const ImVec2 p = ImGui::GetCursorScreenPos();
   const float gap = px(12), all = ImGui::GetContentRegionAvail().x, w = (all - 3 * gap) / 4;
   for (int i = 0; i < 4; ++i) {
     const float x0 = IM_ROUND(p.x + i * (w + gap)), x1 = IM_ROUND(p.x + i * (w + gap) + w);
     ImGui::SetCursorScreenPos({x0, p.y});
-    if (button(kindTitle(kinds[i]), kindIcon(kinds[i]), kindTitle(kinds[i]), {x1 - x0, px(48)}, Style::Plain)) {
-      StreamConfig c = defaults(kinds[i]);
-      c.name = freeName(c.kind);
-      c.port = freePort(c.kind);
-      if (isSend(c.kind) && !store_.settings.recentHosts.empty()) c.host = store_.settings.recentHosts.front();
-      beginEdit(std::move(c), true);
-    }
+    if (button(kindTitle(kKinds[i]), kindIcon(kKinds[i]), kindTitle(kKinds[i]), {x1 - x0, px(48)}, Style::Plain)) beginNew(kKinds[i]);
   }
   ImGui::SetCursorScreenPos({p.x, p.y + px(48 + 16)});
 }
@@ -748,6 +765,12 @@ void App::viewer() {
   else if (escape || close) viewing_.clear();
 }
 
+void App::leaveView() {
+  if (fullscreen_) SDL_SetWindowFullscreen(window_, false);
+  fullscreen_ = false;
+  viewing_.clear();
+}
+
 // ---- Form ---------------------------------------------------------------------------
 
 std::string App::freeName(Kind k) const {
@@ -760,6 +783,14 @@ std::string App::freeName(Kind k) const {
 int App::freePort(Kind k) const {
   for (int p = isVideo(k) ? 5010 : 5020;; p += 2)
     if (std::none_of(cards_.begin(), cards_.end(), [&](auto& c) { return c->stream->config().port == p; })) return p;
+}
+
+void App::beginNew(Kind k) {
+  StreamConfig c = defaults(k);
+  c.name = freeName(k);
+  c.port = freePort(k);
+  if (isSend(k) && !store_.settings.recentHosts.empty()) c.host = store_.settings.recentHosts.front();
+  beginEdit(std::move(c), true);
 }
 
 void App::beginEdit(StreamConfig c, bool isNew) {

@@ -9,6 +9,7 @@
 #include <csignal>
 #include <cstdio>
 #include <cstring>
+#include <utility>
 
 #include "core/check.h"
 #include "core/config.h"
@@ -140,7 +141,7 @@ int main(int argc, char** argv) {
   kk::logOpen(dir);
   std::unique_ptr<kk::ui::App> app;
   if (!kk::claimSingleInstance([&] {
-        if (app) app->showWindow = true;
+        if (app) app->ask = kk::ui::App::Ask::Show;
       })) {
     std::puts("KK Caster is already running; its window is opened.");
     return 0;
@@ -214,7 +215,7 @@ int main(int argc, char** argv) {
   std::string note;
   kk::Store store = kk::loadStore(dir, note);
   app = std::make_unique<kk::ui::App>(window, renderer, dir, std::move(store), note);
-  app->attachTray(kk::makeTray([&] { app->showWindow = true; }, [&](int id) { app->trayChosen(id); }),
+  app->attachTray(kk::makeTray([&] { app->ask = kk::ui::App::Ask::Switch; }, [&](int id) { app->trayChosen(id); }),
                   {trayIcon(icon_16, sizeof icon_16), trayIcon(icon_22, sizeof icon_22), trayIcon(icon_24, sizeof icon_24),
                    trayIcon(icon_32, sizeof icon_32), trayIcon(icon_48, sizeof icon_48), trayIcon(icon_64, sizeof icon_64)});
   if (!hidden) SDL_ShowWindow(window);
@@ -222,12 +223,16 @@ int main(int argc, char** argv) {
   else app->startAutomatic();
 
   bool open = !hidden, occluded = false;
+  app->setOpen(open);
   bool wanted = false;  // something changed, and the window doesn't show it yet
   int frames = 3;  // ImGui needs a few to settle after every change
   double drawn = 0;
   Uint64 lastPress = 0;
   bool echo = false;
-  const double startedAt = kk::nowSeconds();
+  double focused = 0;    // when the window last had the keyboard
+  double noWayBack = 0;  // since when the window is hidden while there is no tray icon
+  const bool wayland = !SDL_strcmp(SDL_GetCurrentVideoDriver(), "wayland");
+  using Ask = kk::ui::App::Ask;
   while (!app->quit && !gStop) {
     // How long can we sleep? Streams that run are looked at every second, an idle app sleeps.
     const bool visible = open && !occluded && !(SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED);
@@ -255,15 +260,8 @@ int main(int argc, char** argv) {
       switch (e.type) {
         case SDL_EVENT_QUIT: app->quit = true; break;
         case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
-          if (app->canHide()) {
-            SDL_HideWindow(window);
-            open = false;
-            app->explainTrayOnce();
-          } else if (app->anyRunning()) {
-            SDL_MinimizeWindow(window);  // no tray here: keep a way back
-          } else {
-            app->quit = true;
-          }
+          if (app->canHide() || app->anyRunning()) app->ask = Ask::Hide;
+          else app->quit = true;
           break;
         case SDL_EVENT_WINDOW_OCCLUDED: occluded = true; break;
         case SDL_EVENT_WINDOW_EXPOSED: occluded = false; break;
@@ -272,16 +270,35 @@ int main(int argc, char** argv) {
       }
     }
     kk::runPosted();
-    if (hidden && !open && !app->canHide() && kk::nowSeconds() - startedAt > 10) {
-      hidden = false;  // asked to start in the tray, but there is none: show the window after all
-      app->showWindow = true;
+    const double then = kk::nowSeconds();
+    if (SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS) focused = then;
+    if (open || app->canHide()) noWayBack = 0;
+    else if (noWayBack == 0) noWayBack = then;
+    else if (then - noWayBack > 10) app->ask = Ask::Show;  // the bar with the icon went away, or never came
+    Ask ask = std::exchange(app->ask, Ask::Nothing);
+    if (ask == Ask::Switch) {
+      // A click on the icon hides the window when it is in front, and else brings it there. Wayland doesn't
+      // tell what is in front and doesn't let us go there, so what can be seen is hidden, and comes back in front.
+      const bool seen = open && !occluded && !(SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED);
+      ask = seen && app->canHide() && (wayland || then - focused < 0.5) ? Ask::Hide : Ask::Show;
     }
-    if (app->showWindow) {
-      app->showWindow = false;
+    if (ask == Ask::Hide && app->canHide()) {
+      // Really hidden, not minimized: tiling desktops such as Hyprland can't minimize
+      app->setOpen(open = false);
+      SDL_HideWindow(window);
+      app->explainTrayOnce();
+    } else if (ask == Ask::Hide) {
+      SDL_MinimizeWindow(window);  // no tray here: keep a way back
+      app->explainNoTray();
+      frames = 3;
+    } else if (ask == Ask::Show) {
+      // Wayland doesn't let a window come forward by itself, but a new one opens on the workspace in use
+      if (open && wayland && !(SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS)) SDL_HideWindow(window);
       open = true, occluded = false, frames = 3;
       SDL_ShowWindow(window);
       SDL_RestoreWindow(window);
       SDL_RaiseWindow(window);
+      app->setOpen(true);
     }
     wanted |= app->tick();
     const bool show = open && !occluded && !(SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED);
