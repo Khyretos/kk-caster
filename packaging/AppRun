@@ -13,9 +13,16 @@ for dir in "$app"/host-first/*/; do
     *) extra=$extra:${dir%/} ;;
   esac
 done
-if [ -n "$extra" ]; then
-  export LD_LIBRARY_PATH="${LD_LIBRARY_PATH:-}$extra"
-fi
+# Only real folders go in the list, without empty places between the colons
+list=
+set -f
+IFS=:
+for dir in ${LD_LIBRARY_PATH:-}$extra; do
+  [ -n "$dir" ] && list=${list:+$list:}$dir
+done
+unset IFS
+set +f
+if [ -n "$list" ]; then export LD_LIBRARY_PATH="$list"; else unset LD_LIBRARY_PATH; fi
 
 # Gnome doesn't draw title bars for Wayland windows; through X11 it does. Recording the screen isn't affected.
 case ${XDG_CURRENT_DESKTOP:-} in

@@ -11,6 +11,7 @@
 #include "core/config.h"
 #include "core/stream.h"
 #include "platform/tray.h"
+#include "ui/view_window.h"
 #include "ui/widgets.h"
 
 namespace kk::ui {
@@ -38,9 +39,19 @@ class App {
   bool canHide() const { return tray_ && tray_->visible(); }
   void trayChosen(int id);
   void explainTrayOnce();
+  void explainNoTray();
+
+  // The windows of their own
+  bool windowEvent(const SDL_Event& e);  // true when it was for one of those
+  void drawWindows();
+  int windowsWait() const;  // milliseconds until one of them has to be drawn
+  const std::vector<std::unique_ptr<ViewWindow>>& windows() const { return windows_; }
 
   bool quit = false;
-  bool showWindow = false;  // set when the tray asks for it
+  // What the window has to do next
+  enum class Ask { Nothing, Show, Hide, Switch };
+  Ask ask = Ask::Nothing;  // Switch: a click on the tray icon
+  void setOpen(bool open);  // is it on the desktop, or only in the tray?
 
  private:
   struct Card {
@@ -50,6 +61,7 @@ class App {
     bool seen = false;  // inside the visible part of the list
     std::array<float, 96> wave{};
     int waveAt = 0;
+    std::optional<ImVec2> menuAt;  // where the right mouse button asked for the menu
   };
   struct Editing {
     StreamConfig c;
@@ -78,12 +90,17 @@ class App {
   void colors();
   void chooseTheme(const std::string& name);
 
+  void beginNew(Kind k);
+  void leaveView();
   void beginEdit(StreamConfig c, bool isNew);
   void finishEdit(bool start);
   void save();
   void refreshTray();
   void updateViews();
-  void updateTexture(Card& c);
+  void takeFrame(Card& c);
+  void updateTheme();
+  void openWindow(const std::string& id);
+  ViewWindow* windowOf(const std::string& id) const;
   void removeCard(size_t i);
   Card* find(const std::string& id);
   std::string freeName(Kind k) const;
@@ -95,6 +112,7 @@ class App {
   std::string dir_;
   Store store_;
   std::vector<std::unique_ptr<Card>> cards_;
+  std::vector<std::unique_ptr<ViewWindow>> windows_;
   std::unique_ptr<Tray> tray_;
   std::vector<TrayIcon> trayIcons_;
   std::optional<std::string> trayState_;
@@ -112,7 +130,7 @@ class App {
   bool offerStart_ = false;  // after a crash: a button that starts the streams after all
 
   Theme theme_;
-  bool themed_ = false, shown_ = false;
+  bool themed_ = false, shown_ = false, open_ = false;
   float scale_ = 0;
   SDL_Texture* glow_ = nullptr;
   SDL_Texture* logo_ = nullptr;

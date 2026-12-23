@@ -16,7 +16,7 @@
 - **Receives both.** Sound can arrive as a microphone that Discord, OBS and other programs can pick (Linux).
 - **Shows what you send:** a small live picture on every stream, large with one click, and moving bars for sound.
 - **Starts by itself:** streams you mark come back every time the app opens.
-- **Stays out of the way** as an icon in the tray.
+- **Stays out of the way** as an icon in the tray: hide the window there or with the button at the top, also on tiling desktops such as Hyprland.
 - **No account, no server, no cloud.** Streams go from one computer to the other.
 
 > Streams are not encrypted. Use KK Caster on a network you trust, or through a VPN.
@@ -27,7 +27,7 @@
 
 Version 1 was called Qt-Caster. This is a complete rebuild.
 
-- **See your streams.** The live view uses the picture that is being sent, not a second recording.
+- **See your streams,** small, large or in a window of their own. The live view uses the picture that is being sent, not a second recording.
 - **Also for Windows and macOS,** not only for Linux.
 - **One small program.** No Qt, no helper processes, nothing left behind after a crash, and a stream that crashes it can't do so at every start.
 - **Repairs itself:** a lost connection, a missing sound device or a port in use is explained in plain words and tried again.

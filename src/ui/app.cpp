@@ -7,10 +7,6 @@
 #include <cstdio>
 
 #include "core/log.h"
-#include "font_icons.h"
-#include "font_mono.h"
-#include "font_regular.h"
-#include "font_semibold.h"
 #include "icon_64.h"
 #include "imgui_internal.h"
 #include "ui/icons.h"
@@ -43,12 +39,6 @@ const char* kindName(Kind k) {
   }
 }
 
-std::string rateText(double kbps) {
-  char b[32];
-  if (kbps >= 1000) std::snprintf(b, sizeof b, "%.1f Mbps", kbps / 1000);
-  else std::snprintf(b, sizeof b, "%.0f kbps", kbps);
-  return b;
-}
 std::string timeText(double s) {
   char b[32];
   const long n = static_cast<long>(s);
@@ -69,7 +59,8 @@ std::string details(const StreamConfig& c, const Stream& s) {
   if (c.kind == Kind::ReceiveScreen) return "H.264, waits " + std::to_string(c.delayMs) + " ms for late data";
   if (c.kind == Kind::SendScreen) {
     const std::string size = c.width ? std::to_string(c.width) + " x " + std::to_string(c.height) : "Original size";
-    return size + ", up to " + std::to_string(c.fps) + " fps" + (s.encoderLabel().empty() ? "" : ", " + s.encoderLabel());
+    const std::string rate = c.rateControl == "cqp" ? "quality " + std::to_string(c.quality) : rateText(c.videoKbps);
+    return size + ", up to " + std::to_string(c.fps) + " fps, " + rate + (s.encoderLabel().empty() ? "" : ", " + s.encoderLabel());
   }
   const std::string own = deviceName(c);
   if (c.kind == Kind::ReceiveSound) {
@@ -114,17 +105,7 @@ App::App(SDL_Window* window, SDL_Renderer* renderer, std::string dir, Store stor
   io.IniFilename = nullptr;
   io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
   io.ConfigNavCursorVisibleAuto = true;
-  auto font = [&](const unsigned char* data, size_t n, const char* name) {
-    ImFontConfig f;
-    f.FontDataOwnedByAtlas = false;
-    f.OversampleH = 2;
-    std::snprintf(f.Name, sizeof f.Name, "%s", name);
-    return io.Fonts->AddFontFromMemoryTTF(const_cast<unsigned char*>(data), static_cast<int>(n), 15, &f);
-  };
-  look.regular = font(font_regular, sizeof font_regular, "Inter");
-  look.semibold = font(font_semibold, sizeof font_semibold, "Inter SemiBold");
-  look.mono = font(font_mono, sizeof font_mono, "JetBrains Mono");
-  look.icons = font(font_icons, sizeof font_icons, "Lucide");
+  loadFonts();
   glow_ = makeGlow(renderer_);
   look.glow = reinterpret_cast<ImTextureID>(glow_);
   if (SDL_Surface* s = SDL_LoadPNG_IO(SDL_IOFromConstMem(icon_64, sizeof icon_64), true)) {
@@ -141,6 +122,7 @@ App::App(SDL_Window* window, SDL_Renderer* renderer, std::string dir, Store stor
 
 App::~App() {
   tray_.reset();
+  windows_.clear();
   for (auto& c : cards_) SDL_DestroyTexture(c->texture);
   cards_.clear();
   waitForStops();
@@ -230,17 +212,60 @@ void App::updateViews() {
   for (auto& c : cards_) {
     const auto& cfg = c->stream->config();
     c->stream->setMeter(shown_ && c->seen);
-    c->stream->setView(!shown_ || !isVideo(cfg.kind) ? View::Off : cfg.id == viewing_ ? View::Large : c->seen && viewing_.empty() ? View::Small : View::Off);
+    if (!isVideo(cfg.kind)) continue;
+    View v = !shown_ ? View::Off : cfg.id == viewing_ ? viewFor(window_) : c->seen && viewing_.empty() ? View::Small : View::Off;
+    if (const ViewWindow* w = windowOf(cfg.id)) v = std::max(v, w->view());
+    c->stream->setView(v);
   }
 }
 
-void App::updateTexture(Card& c) {
+ViewWindow* App::windowOf(const std::string& id) const {
+  for (auto& w : windows_)
+    if (w->stream == id) return w.get();
+  return nullptr;
+}
+
+void App::openWindow(const std::string& id) {
+  if (ViewWindow* w = windowOf(id)) return w->raise();
+  auto w = std::make_unique<ViewWindow>(id);
+  if (w->closed) return say("The window can't be opened.");
+  windows_.push_back(std::move(w));
+}
+
+bool App::windowEvent(const SDL_Event& e) {
+  const SDL_Window* to = windows_.empty() ? nullptr : SDL_GetWindowFromEvent(&e);
+  for (auto& w : windows_)
+    if (to && w->window() == to) return w->event(e), true;
+  return false;
+}
+
+int App::windowsWait() const {
+  int wait = 1000;
+  for (auto& w : windows_) wait = std::min(wait, w->wait());
+  return wait;
+}
+
+void App::drawWindows() {
+  if (windows_.empty()) return;
+  updateTheme();
+  for (auto& w : windows_) {
+    Card* c = find(w->stream);
+    if (!c) w->closed = true;
+    else takeFrame(*c), w->draw(*c->stream, theme_, store_.settings.motion);
+  }
+  windows_.erase(std::remove_if(windows_.begin(), windows_.end(), [](auto& w) { return w->closed; }), windows_.end());
+}
+
+// The newest picture goes to every place where people see it
+void App::takeFrame(Card& c) {
   Frame f;
   if (!c.stream->running() && c.texture) {
     SDL_DestroyTexture(c.texture);
     c.texture = nullptr;
   }
   if (!c.stream->takeFrame(f) || f.width <= 0) return;
+  if (ViewWindow* w = windowOf(c.stream->config().id)) w->show(f);
+  if (!shown_) return;
   if (!c.texture || c.texW != f.width || c.texH != f.height) {
     SDL_DestroyTexture(c.texture);
     c.texture = SDL_CreateTexture(renderer_, SDL_PIXELFORMAT_XRGB8888, SDL_TEXTUREACCESS_STREAMING, f.width, f.height);
@@ -257,9 +282,13 @@ void App::attachTray(std::unique_ptr<Tray> tray, std::vector<TrayIcon> icons) {
   refreshTray();
 }
 
+namespace {
+const Kind kKinds[] = {Kind::SendScreen, Kind::SendSound, Kind::ReceiveScreen, Kind::ReceiveSound};
+}
+
 void App::refreshTray() {
   if (!tray_) return;
-  std::string state;
+  std::string state = open_ ? "open;" : "hidden;";
   int live = 0;
   for (auto& c : cards_) {
     const State s = c->stream->state();
@@ -268,11 +297,16 @@ void App::refreshTray() {
   }
   if (trayState_ == state) return;
   trayState_ = state;
-  std::vector<TrayItem> menu{{1, "Open KK Caster"}, {}};
+  std::vector<TrayItem> menu{{1, "Open KK Caster"}};
+  if (open_) menu.push_back({3, "Hide window"});
+  menu.push_back({});
+  for (int i = 0; i < 4; ++i) menu.push_back({10 + i, std::string(kindTitle(kKinds[i]))});
+  menu.push_back({});
   std::string tip = live == 0 ? "Nothing is streaming" : live == 1 ? "1 stream is live" : std::to_string(live) + " streams are live";
   for (size_t i = 0; i < cards_.size(); ++i) {
     const Stream& s = *cards_[i]->stream;
     menu.push_back({100 + static_cast<int>(i), (s.running() ? "Stop " : "Start ") + s.config().name});
+    if (s.running()) tip += "\n" + s.config().name + ": " + stateName(s.state());
   }
   if (!cards_.empty()) menu.push_back({});
   menu.push_back({2, "Quit"});
@@ -296,8 +330,13 @@ void App::refreshTray() {
 }
 
 void App::trayChosen(int id) {
-  if (id == 1) showWindow = true;
+  if (id == 1) ask = Ask::Show;
   if (id == 2) quit = true;
+  if (id == 3) ask = Ask::Hide;
+  if (id >= 10 && id < 14) {
+    ask = Ask::Show;
+    if (!edit_) leaveView(), beginNew(kKinds[id - 10]);  // else someone is still filling in a form
+  }
   if (id >= 100 && id - 100 < static_cast<int>(cards_.size())) {
     Stream& s = *cards_[id - 100]->stream;
     s.running() ? s.stop() : s.start();
@@ -312,16 +351,28 @@ void App::explainTrayOnce() {
   notify("KK Caster keeps running", std::string(anyRunning() ? "Your streams go on. " : "") + "Click the icon next to the clock to open it again.");
 }
 
+void App::explainNoTray() { say("This desktop shows no tray icon, so the window can only be minimized."); }
+
+void App::setOpen(bool open) {
+  if (open_ == open) return;
+  open_ = open;
+  if (!open && fullscreen_) leaveView();
+  refreshTray();
+}
+
 // ---- The window --------------------------------------------------------------------
 
+void App::updateTheme() {
+  if (themed_) return;
+  theme_ = makeTheme(store_.settings.theme, SDL_GetSystemTheme() != SDL_SYSTEM_THEME_LIGHT, store_.settings.own);
+  themed_ = true, scale_ = 0;
+}
+
 void App::draw(float scale) {
-  if (!themed_ || scale != scale_) {
-    theme_ = makeTheme(store_.settings.theme, SDL_GetSystemTheme() != SDL_SYSTEM_THEME_LIGHT, store_.settings.own);
-    applyTheme(theme_, scale);
-    themed_ = true, scale_ = scale;
-  }
+  updateTheme();
+  if (scale != scale_) applyTheme(theme_, scale), scale_ = scale;
   look.theme = theme_, look.scale = scale, look.motion = store_.settings.motion, look.time = nowSeconds(), look.settling = false;
-  for (auto& c : cards_) updateTexture(*c);
+  for (auto& c : cards_) takeFrame(*c);
 
   const ImGuiViewport* vp = ImGui::GetMainViewport();
   ImDrawList* bg = ImGui::GetBackgroundDrawList();
@@ -377,6 +428,8 @@ void App::header() {
   ImGui::SetCursorScreenPos({right - h, p.y});
   if (iconButton("quit", icon::power, "Stop everything and quit", 40)) quit = true;
   ImGui::SetCursorScreenPos({right - 2 * h - px(8), p.y});
+  if (iconButton("hide", icon::minus, canHide() ? "Hide the window. The icon next to the clock brings it back." : "Minimize", 40)) ask = Ask::Hide;
+  ImGui::SetCursorScreenPos({right - 3 * h - 2 * px(8), p.y});
   if (iconButton("theme", icon::sun_moon, "Look of the window", 40)) ImGui::OpenPopup("themes");
   {
     const std::string t = live ? std::to_string(live) + " live" : "Nothing live";
@@ -420,19 +473,12 @@ void App::header() {
 }
 
 void App::actions() {
-  const Kind kinds[] = {Kind::SendScreen, Kind::SendSound, Kind::ReceiveScreen, Kind::ReceiveSound};
   const ImVec2 p = ImGui::GetCursorScreenPos();
   const float gap = px(12), all = ImGui::GetContentRegionAvail().x, w = (all - 3 * gap) / 4;
   for (int i = 0; i < 4; ++i) {
     const float x0 = IM_ROUND(p.x + i * (w + gap)), x1 = IM_ROUND(p.x + i * (w + gap) + w);
     ImGui::SetCursorScreenPos({x0, p.y});
-    if (button(kindTitle(kinds[i]), kindIcon(kinds[i]), kindTitle(kinds[i]), {x1 - x0, px(48)}, Style::Plain)) {
-      StreamConfig c = defaults(kinds[i]);
-      c.name = freeName(c.kind);
-      c.port = freePort(c.kind);
-      if (isSend(c.kind) && !store_.settings.recentHosts.empty()) c.host = store_.settings.recentHosts.front();
-      beginEdit(std::move(c), true);
-    }
+    if (button(kindTitle(kKinds[i]), kindIcon(kKinds[i]), kindTitle(kKinds[i]), {x1 - x0, px(48)}, Style::Plain)) beginNew(kKinds[i]);
   }
   ImGui::SetCursorScreenPos({p.x, p.y + px(48 + 16)});
 }
@@ -511,13 +557,6 @@ void App::card(Card& c, float w) {
   const float tx = v1.x + px(16), textW = bx - tx - px(14);
 
   // Middle: name, state, where it goes, how
-  const std::string label = state == State::Stopped    ? "Stopped"
-                            : state == State::Asking   ? "Choose a screen"
-                            : state == State::Starting ? "Starting"
-                            : live                     ? "Live"
-                            : state == State::Waiting  ? "Waiting for data"
-                            : state == State::Retrying ? "Trying again"
-                                                       : "Can't start";
   const float dotX = tx + px(6), l1 = a.y + pad + px(1);
   drawText(d, {tx, l1}, cfg.name, 18, t.ink, true, textW);
   const float l2 = l1 + px(27), cy = l2 + textSize("X", 14).y / 2;
@@ -530,7 +569,7 @@ void App::card(Card& c, float w) {
   } else {
     d->AddCircle({dotX, cy}, px(4), u32(t.ink2), 0, px(1.5f));
   }
-  std::string line2 = label;
+  std::string line2 = stateName(state);
   if (live) line2 += " for " + timeText(s.stats().seconds);
   drawText(d, {tx + px(19), l2}, line2, 14, t.ink, true, textW - px(19));
   const float l3 = l2 + px(25), l4 = l3 + px(21);
@@ -584,10 +623,13 @@ void App::card(Card& c, float w) {
   ImGui::SetCursorScreenPos({bx + px(100) + 2 * bg + px(bs), by});
   if (iconButton("edit", icon::pencil, "Change", bs)) beginEdit(cfg, false);
   ImGui::SetCursorScreenPos({bx + px(100) + 3 * bg + 2 * px(bs), by});
-  if (iconButton("more", icon::ellipsis, "More", bs)) ImGui::OpenPopup("menu");
+  if (iconButton("more", icon::ellipsis, "More", bs)) c.menuAt.reset(), ImGui::OpenPopup("menu");
+  if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) c.menuAt = ImGui::GetIO().MousePos, ImGui::OpenPopup("menu");
   const ImGuiViewport* vp = ImGui::GetMainViewport();
-  const bool below = by + px(bs) + px(230) < vp->Pos.y + vp->Size.y;  // else the menu opens upwards
-  ImGui::SetNextWindowPos({right, below ? by + px(bs) + px(4) : by - px(4)}, ImGuiCond_Always, {1, below ? 0.0f : 1.0f});
+  const float tall = px(16) + px(40) * (cfg.kind == Kind::SendScreen ? 8 : cfg.kind == Kind::ReceiveScreen ? 6 : cfg.kind == Kind::SendSound ? 5 : 4), last = vp->Pos.y + vp->Size.y - tall - px(8);
+  float top = c.menuAt ? c.menuAt->y : by + px(bs) + px(4);
+  if (top > last) top = c.menuAt ? last : by - px(4) - tall;  // no room below
+  ImGui::SetNextWindowPos({c.menuAt ? c.menuAt->x : right, std::max(top, vp->Pos.y + px(8))}, ImGuiCond_Always, {c.menuAt && c.menuAt->x < right - px(260) ? 0.0f : 1.0f, 0});
   cardMenu(c);
 
   ImGui::SetCursorScreenPos(a);
@@ -599,6 +641,9 @@ void App::cardMenu(Card& c) {
   ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(px(8), px(8)));
   if (ImGui::BeginPopup("menu")) {
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, px(2)));
+    if (menuItem(icon::pencil, "Change")) beginEdit(s.config(), false);
+    if (isVideo(s.config().kind) && menuItem(icon::eye, "Look at it large")) viewing_ = s.config().id;
+    if (isVideo(s.config().kind) && menuItem(icon::picture_in_picture, "Open in its own window")) openWindow(s.config().id);
     if (isSend(s.config().kind) && menuItem(icon::info, "How to receive this")) helping_ = s.config().id, openHelp_ = true;
     if (menuItem(icon::zap, "Start with the app", s.config().autoStart)) s.setAutoStart(!s.config().autoStart), save();
     if (menuItem(icon::copy, "Make a copy")) {
@@ -721,9 +766,11 @@ void App::viewer() {
     std::string t = s.config().name;
     if (s.state() == State::Live) t += "    " + rateText(s.stats().kbps) + "    " + std::to_string(static_cast<int>(std::lround(s.stats().fps))) + " fps";
     const ImVec2 ts = textSize(t.c_str(), 16, true);
-    drawText(d, {p.x + (all.x - ts.x) / 2, p.y + (h - ts.y) / 2}, t, 16, theme_.ink, true, all.x - px(260));
+    drawText(d, {p.x + (all.x - ts.x) / 2, p.y + (h - ts.y) / 2}, t, 16, theme_.ink, true, all.x - px(390));
     ImGui::SetCursorScreenPos({p.x + all.x - px(140), p.y});
     if (button("full", icon::maximize, "Full screen", {px(140), h})) fullscreen_ = true, SDL_SetWindowFullscreen(window_, true);
+    ImGui::SetCursorScreenPos({p.x + all.x - px(190), p.y});
+    if (iconButton("own", icon::picture_in_picture, "Open in its own window", 40)) openWindow(viewing_), close = true;
   }
   const ImGuiViewport* vp = ImGui::GetMainViewport();
   ImVec2 a = fullscreen_ ? vp->Pos : ImVec2{p.x, p.y + h + px(14)};
@@ -731,10 +778,7 @@ void App::viewer() {
   if (fullscreen_) d = ImGui::GetForegroundDrawList();
   d->AddRectFilled(a, b, IM_COL32_BLACK, fullscreen_ ? 0 : px(12));
   if (c->texture) {
-    const float k = std::min((b.x - a.x) / static_cast<float>(c->texW), (b.y - a.y) / static_cast<float>(c->texH));
-    const float w = IM_ROUND(c->texW * k), hh = IM_ROUND(c->texH * k), x = IM_ROUND((a.x + b.x - w) / 2), y = IM_ROUND((a.y + b.y - hh) / 2);
-    // Rounded by a pixel nobody sees: without a graphics card SDL leaves a large plain picture black
-    d->AddImageRounded(reinterpret_cast<ImTextureID>(c->texture), {x, y}, {x + w, y + hh}, {0, 0}, {1, 1}, IM_COL32_WHITE, 1);
+    drawPicture(d, renderer_, c->texture, a, b);
   } else {
     const std::string t = !s.message().empty() ? s.message() : s.state() == State::Stopped ? "This stream is stopped." : "Waiting for the picture";
     const ImVec2 ts = textSize(t.c_str(), 17);
@@ -746,6 +790,12 @@ void App::viewer() {
   if (fullscreen_ && (escape || twice)) fullscreen_ = false, SDL_SetWindowFullscreen(window_, false);
   else if (twice) fullscreen_ = true, SDL_SetWindowFullscreen(window_, true);
   else if (escape || close) viewing_.clear();
+}
+
+void App::leaveView() {
+  if (fullscreen_) SDL_SetWindowFullscreen(window_, false);
+  fullscreen_ = false;
+  viewing_.clear();
 }
 
 // ---- Form ---------------------------------------------------------------------------
@@ -760,6 +810,14 @@ std::string App::freeName(Kind k) const {
 int App::freePort(Kind k) const {
   for (int p = isVideo(k) ? 5010 : 5020;; p += 2)
     if (std::none_of(cards_.begin(), cards_.end(), [&](auto& c) { return c->stream->config().port == p; })) return p;
+}
+
+void App::beginNew(Kind k) {
+  StreamConfig c = defaults(k);
+  c.name = freeName(k);
+  c.port = freePort(k);
+  if (isSend(k) && !store_.settings.recentHosts.empty()) c.host = store_.settings.recentHosts.front();
+  beginEdit(std::move(c), true);
 }
 
 void App::beginEdit(StreamConfig c, bool isNew) {
@@ -926,6 +984,17 @@ void App::editor() {
   ImGui::PopStyleVar();
 }
 
+namespace {
+void networkRows(StreamConfig& c, float label, float f) {
+  if (!isSend(c.kind)) {
+    row("Listen on", label, "Only when this computer has more than one network and you want to use just one.");
+    textField("##listen", &c.host, "Every address of this computer", f);
+  }
+  row("Network buffer", label, "0 chooses by itself.");
+  number("buf", &c.socketBuffer, 0, 64 << 20, c.socketBuffer ? "bytes" : "automatic", f, 65536);
+}
+}  // namespace
+
 void App::editorPicture(float label, float f) {
   StreamConfig& c = edit_->c;
   if (c.kind == Kind::SendScreen) {
@@ -945,8 +1014,8 @@ void App::editorPicture(float label, float f) {
     int fps = c.fps == 30 ? 0 : c.fps == 60 ? 1 : c.fps == 120 ? 2 : -1;
     if (segments("fps", {"30", "60", "120"}, &fps, f)) c.fps = fps == 0 ? 30 : fps == 1 ? 60 : 120;
     row("Data per second", label, "More is sharper, and needs a better network.");
-    int mbps = static_cast<int>(std::lround(c.videoKbps / 1000.0));
-    if (number("rate", &mbps, 1, 200, "Mbps", f)) c.videoKbps = mbps * 1000;
+    const std::string unit = "kbps  =  " + rateText(c.videoKbps);
+    number("rate", &c.videoKbps, 500, 200000, c.videoKbps < 1000 ? "kbps" : unit.c_str(), f, 1000);
     if (screenChosenByNumber()) {
       row("Screen", label);
       int n = c.screenIndex + 1;
@@ -976,8 +1045,8 @@ void App::editorPicture(float label, float f) {
     row("Rate control", label);
     combo("##rc", {{"cbr", "Constant data"}, {"vbr", "Variable data"}, {"cqp", "Constant quality"}}, &c.rateControl, f);
     if (c.rateControl == "cqp") {
-      row("Quality", label, "Lower is better.");
-      number("q", &c.quality, 1, 51, "lower is better", f);
+      row("Quality", label, "Lower is better. With 0 the processor loses nothing at all, and that needs a very fast network.");
+      number("q", &c.quality, 0, 51, c.quality ? "lower is better" : "the best there is", f);
     }
     row("Profile", label);
     combo("##profile", {{"high", "High"}, {"main", "Main"}, {"baseline", "Baseline, for old devices"}}, &c.profile, f);
@@ -988,9 +1057,7 @@ void App::editorPicture(float label, float f) {
       combo("##tune", {{"zerolatency", "Least delay"}, {"none", "None"}, {"film", "Film"}, {"animation", "Animation"}, {"grain", "Grain"}, {"stillimage", "Still image"}, {"fastdecode", "Easy to play"}}, &c.tune, f);
     }
   }
-  row("Network buffer", label, "0 chooses by itself.");
-  int kb = c.socketBuffer / 1024;
-  if (number("buf", &kb, 0, 65536, kb ? "KB" : "automatic", f, 64)) c.socketBuffer = kb * 1024;
+  networkRows(c, label, f);
 }
 
 void App::editorSound(float label, float f) {
@@ -1027,13 +1094,9 @@ void App::editorSound(float label, float f) {
   switchRow("Starts with the app", label, "auto", &c.autoStart, c.autoStart ? "Yes" : "No");
   if (!disclosure("Advanced", &edit_->advanced)) return;
   row("Channels", label, "Both computers need the same.");
-  const int counts[] = {1, 2, 6, 8};
-  int ch = 1;
-  for (int i = 0; i < 4; ++i)
-    if (counts[i] == c.channels) ch = i;
-  std::vector<const char*> names{"Mono", "Stereo", "5.1", "7.1"};
-  if (c.channels != counts[ch]) ch = -1;
-  if (segments("ch", names, &ch, f)) c.channels = counts[ch];
+  std::string count = std::to_string(c.channels);
+  if (combo("##ch", {{"1", "1, mono"}, {"2", "2, stereo"}, {"3", "3, with a centre"}, {"4", "4, with two at the back"}, {"5", "5, surround without bass"}, {"6", "6, surround 5.1"}, {"7", "7, surround 6.1"}, {"8", "8, surround 7.1"}}, &count, f))
+    c.channels = std::stoi(count);
   if (c.codec == "aac") {
     row("Sample rate", label, "Both computers need the same.");
     int r = c.sampleRate == 44100 ? 0 : c.sampleRate == 96000 ? 2 : 1;
@@ -1043,13 +1106,11 @@ void App::editorSound(float label, float f) {
     int m = c.opusMode == "voip" ? 1 : c.opusMode == "lowdelay" ? 2 : 0;
     if (segments("mode", {"Everything", "Speech", "Least delay"}, &m, f)) c.opusMode = m == 1 ? "voip" : m == 2 ? "lowdelay" : "audio";
   }
-  if (!send) {
-    row("Playback buffer", label, "0 chooses by itself. Raise it if the sound crackles.");
-    number("out", &c.outputDelayMs, 0, 5000, c.outputDelayMs ? "ms" : "automatic", f, 10);
-  }
-  row("Network buffer", label, "0 chooses by itself.");
-  int kb = c.socketBuffer / 1024;
-  if (number("buf", &kb, 0, 65536, kb ? "KB" : "automatic", f, 64)) c.socketBuffer = kb * 1024;
+  row("Buffer time", label, "How much sound is kept ready. Raise it if the sound crackles. 0 chooses by itself.");
+  number("out", &c.outputDelayMs, 0, 10000, c.outputDelayMs ? "ms" : "automatic", f, 10);
+  row("Latency time", label, "How much sound is passed on at once. Lower is more direct, and more work. 0 chooses by itself.");
+  number("latency", &c.latencyMs, 0, 10000, c.latencyMs ? "ms" : "automatic", f, 5);
+  networkRows(c, label, f);
 }
 
 // ---- Small things -------------------------------------------------------------------
@@ -1073,7 +1134,8 @@ void App::connectHelp() {
       text((std::string("On the other computer choose \"") + (video ? "Receive a screen" : "Receive sound") + "\" and fill in port " + std::to_string(cfg.port) + ".").c_str());
       ImGui::Dummy({1, px(4)});
       text("With VLC, mpv or ffplay", 15, true);
-      text("Save the file below on the other computer and open it there.");
+      if (cfg.kind == Kind::SendSound && cfg.codec == "opus" && cfg.channels > 2) text("These can't play Opus with more than two channels. Choose AAC for this stream, or use KK Caster or GStreamer there.");
+      else text("Save the file below on the other computer and open it there.");
       ImGui::PopTextWrapPos();
       ImGui::Dummy({1, px(6)});
       const float full = ImGui::GetContentRegionAvail().x, bw = (full - 2 * px(10)) / 3;

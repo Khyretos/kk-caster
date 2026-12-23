@@ -52,7 +52,7 @@ void eachField(C& c, F&& f) {
   } else {
     f("codec", c.codec), f("audioKbps", c.audioKbps), f("channels", c.channels), f("sampleRate", c.sampleRate);
     f("opusMode", c.opusMode), f("device", c.device), f("virtualDevice", c.virtualDevice);
-    f("virtualName", c.virtualName), f("alsoSpeakers", c.alsoSpeakers), f("outputDelayMs", c.outputDelayMs);
+    f("virtualName", c.virtualName), f("alsoSpeakers", c.alsoSpeakers), f("outputDelayMs", c.outputDelayMs), f("latencyMs", c.latencyMs);
   }
   f("delayMs", c.delayMs), f("socketBuffer", c.socketBuffer);
 }
@@ -117,7 +117,7 @@ void clamp(StreamConfig& c) {
   }
   c.fps = std::clamp(c.fps, 1, 240);
   c.videoKbps = std::clamp(c.videoKbps, 500, 200000);
-  c.quality = std::clamp(c.quality, 1, 51);
+  c.quality = std::clamp(c.quality, 0, 51);
   c.screenIndex = std::clamp(c.screenIndex, 0, 63);
   oneOf(c.encoder, {"auto", "x264", "va", "nv", "qsv", "amf", "mf", "vt"});
   oneOf(c.speedPreset, {"ultrafast", "superfast", "veryfast", "faster", "fast", "medium", "slow", "slower", "veryslow"});
@@ -128,10 +128,10 @@ void clamp(StreamConfig& c) {
   oneOf(c.opusMode, {"audio", "voip", "lowdelay"});
   c.audioKbps = std::clamp(c.audioKbps, 16, 512);
   c.channels = std::clamp(c.channels, 1, 8);
-  if (c.channels == 7) c.channels = 8;  // no channel layout with seven that both codecs share
   if (c.sampleRate != 44100 && c.sampleRate != 96000) c.sampleRate = 48000;
   if (c.codec == "opus") c.sampleRate = 48000;  // the only one of these three that Opus has
-  c.outputDelayMs = std::clamp(c.outputDelayMs, 0, 5000);
+  c.outputDelayMs = std::clamp(c.outputDelayMs, 0, 10000);
+  c.latencyMs = std::clamp(c.latencyMs, 0, 10000);
   c.delayMs = std::clamp(c.delayMs, 0, 5000);
   c.socketBuffer = std::clamp(c.socketBuffer, 0, 64 << 20);
 }

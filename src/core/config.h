@@ -42,7 +42,8 @@ struct StreamConfig {
   bool virtualDevice = false;      // send: a speaker apps can play to. receive: a microphone
   std::string virtualName;
   bool alsoSpeakers = false;       // receive with a virtual microphone: hear it as well
-  int outputDelayMs = 0;           // 0 = automatic
+  int outputDelayMs = 0;           // how much sound the sound system keeps, 0 = automatic
+  int latencyMs = 0;               // how much goes there or comes from there at once, 0 = automatic
 
   // Network
   int delayMs = 40;      // receive: how long to wait for late packets

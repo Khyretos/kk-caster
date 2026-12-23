@@ -43,10 +43,11 @@ static void check(bool ok, const char* what, const Stream& s) {
   failures += !ok;
 }
 
-static void screen(int port, const char* encoder, const char* profile, int w, int h, const char* tune = "zerolatency") {
+static void screen(int port, const char* encoder, const char* profile, int w, int h, const char* tune = "zerolatency", bool lossless = false) {
   StreamConfig a = defaults(Kind::SendScreen), b = defaults(Kind::ReceiveScreen);
   a.name = "screen", a.host = "127.0.0.1", a.port = b.port = port, a.encoder = encoder, a.profile = profile, a.width = w, a.height = h;
   a.tune = tune, a.videoKbps = 4000, a.fps = 30;
+  if (lossless) a.rateControl = "cqp", a.quality = 0, a.speedPreset = "ultrafast";
   b.name = "viewer";
   Stream send(a), get(b);
   send.start();
@@ -63,12 +64,16 @@ static void screen(int port, const char* encoder, const char* profile, int w, in
     s1 |= send.takeFrame(fs), s2 |= get.takeFrame(fg);
     return s1 && s2 && send.state() == State::Live && get.state() == State::Live && smooth();
   });
-  const std::string name = std::string("screen ") + encoder + " " + profile + " " + std::to_string(w) + " " + tune;
+  const std::string name = std::string("screen ") + encoder + " " + profile + " " + std::to_string(w) + " " + tune + (lossless ? " without loss" : "");
   check(send.state() == State::Live && s1 && fs.width == 480, (name + ": sender").c_str(), send);
   check(get.state() == State::Live && s2 && fg.width == 480 && smooth() && get.stats().lost == 0, (name + ": viewer who joined late").c_str(), get);
   bool lit = false;
   for (size_t i = 0; i + 3 < fg.bgra.size(); i += 4) lit |= fg.bgra[i] > 200;
   check(lit, "  the picture isn't black", get);
+  // On a large screen people see every pixel that was sent
+  get.setView(View::Full);
+  until({&send, &get}, [&] { return get.takeFrame(fg) && fg.width == (w ? w : 1280); });
+  check(fg.width == (w ? w : 1280) && fg.height == (h ? h : 720), ("  in its own size: " + std::to_string(fg.width) + " x " + std::to_string(fg.height)).c_str(), get);
 }
 
 // A tone on the made-up speaker, for as long as it exists
@@ -89,6 +94,7 @@ static void sound(int port, const char* codec, int channels, int rate) {
   a.codec = b.codec = codec, a.channels = b.channels = channels, a.sampleRate = b.sampleRate = rate;
   a.host = "127.0.0.1", a.port = b.port = port, a.name = "sender", b.name = "receiver";
   a.device = "kktest.monitor";
+  if (channels == 3) a.outputDelayMs = b.outputDelayMs = 200, a.latencyMs = b.latencyMs = 40;  // chosen times work as well
   b.virtualDevice = true, b.virtualName = "KK-Test-Mic-" + std::to_string(port);
   std::optional<Tone> tone;
   Stream send(a), get(b);
@@ -444,9 +450,12 @@ int main(int argc, char** argv) {
   if (group == "screen-high") screen(5610, "x264", "high", 1280, 720);
   if (group == "screen-baseline") screen(5611, "x264", "baseline", 640, 360, "none");
   if (group == "screen-auto") screen(5612, "auto", "main", 0, 0);
+  if (group == "screen-lossless") screen(5613, "x264", "high", 640, 360, "zerolatency", true);
   if (group == "opus") sound(5620, "opus", 2, 48000), sound(5620, "opus", 1, 48000);
   if (group == "opus-surround") sound(5621, "opus", 6, 48000), sound(5621, "opus", 8, 48000);
   if (group == "aac") sound(5622, "aac", 2, 48000), sound(5622, "aac", 2, 44100), sound(5622, "aac", 6, 48000);
+  if (group == "opus-other") sound(5623, "opus", 3, 48000), sound(5623, "opus", 4, 48000), sound(5623, "opus", 5, 48000), sound(5623, "opus", 7, 48000);
+  if (group == "aac-other") sound(5624, "aac", 3, 48000), sound(5624, "aac", 4, 48000), sound(5624, "aac", 5, 48000), sound(5624, "aac", 7, 48000);
   const std::pair<const char*, void (*)()> alone[] = {{"echo", echo}, {"cleaned", cleaned}, {"loops", loops}, {"restart", restart}};
   for (auto& [name, test] : alone)
     if (group == name) cleanSlate(), test(), waitForStops(), cleanSlate();

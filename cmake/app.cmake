@@ -15,7 +15,7 @@ foreach(size 16 22 24 32 48 64 128)
   kk_embed(assets/icons/${size}.png icon_${size})
 endforeach()
 
-set(KK_WINDOW_SOURCES src/ui/app.cpp src/ui/theme.cpp src/ui/widgets.cpp ${KK_EMBEDDED}
+set(KK_WINDOW_SOURCES src/ui/app.cpp src/ui/theme.cpp src/ui/view_window.cpp src/ui/widgets.cpp ${KK_EMBEDDED}
   ${imgui_SOURCE_DIR}/imgui.cpp ${imgui_SOURCE_DIR}/imgui_draw.cpp ${imgui_SOURCE_DIR}/imgui_tables.cpp ${imgui_SOURCE_DIR}/imgui_widgets.cpp
   ${imgui_SOURCE_DIR}/misc/cpp/imgui_stdlib.cpp
   ${imgui_SOURCE_DIR}/backends/imgui_impl_sdl3.cpp ${imgui_SOURCE_DIR}/backends/imgui_impl_sdlrenderer3.cpp)
@@ -44,7 +44,7 @@ function(kk_window_target target)
 endfunction()
 kk_window_target(kk-caster)
 if(NOT MSVC)
-  set_source_files_properties(src/main.cpp src/ui/app.cpp src/ui/theme.cpp src/ui/widgets.cpp src/platform/linux_tray.cpp PROPERTIES COMPILE_OPTIONS "-Wall;-Wextra")
+  set_source_files_properties(src/main.cpp src/ui/app.cpp src/ui/theme.cpp src/ui/view_window.cpp src/ui/widgets.cpp src/platform/linux_tray.cpp PROPERTIES COMPILE_OPTIONS "-Wall;-Wextra")
 endif()
 
 include(GNUInstallDirs)

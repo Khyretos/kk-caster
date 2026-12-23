@@ -62,9 +62,10 @@ struct Shared {
   std::function<void()> clicked;
   std::function<void(int)> chosen;
   std::atomic<bool> shown{false};
+  bool listed = false;  // D-Bus thread
   GDBusConnection* bus = nullptr;  // D-Bus thread
   std::string name;
-  guint itemReg = 0, menuReg = 0, own = 0, watch = 0;
+  guint itemReg = 0, menuReg = 0, own = 0, watch = 0, hosts = 0;
 };
 
 GVariant* pixmaps(const std::vector<TrayIcon>& icons) {
@@ -184,6 +185,26 @@ GVariant* itemProperty(GDBusConnection*, const gchar*, const gchar*, const gchar
 const GDBusInterfaceVTable kItem{itemCall, itemProperty, nullptr, {}};
 const GDBusInterfaceVTable kMenu{menuCall, menuProperty, nullptr, {}};
 
+// The icon is there when somebody keeps the list of icons and somebody else draws them. Some desktops
+// only have the first.
+void askShown(Shared* s) {
+  g_dbus_connection_call(s->bus, kWatcher, "/StatusNotifierWatcher", "org.freedesktop.DBus.Properties", "Get",
+                         g_variant_new("(ss)", kWatcher, "IsStatusNotifierHostRegistered"), G_VARIANT_TYPE("(v)"), G_DBUS_CALL_FLAGS_NONE, 5000, nullptr,
+                         [](GObject* o, GAsyncResult* r, gpointer p) {
+                           bool drawn = true;  // not every bar answers this
+                           if (GVariant* v = g_dbus_connection_call_finish(G_DBUS_CONNECTION(o), r, nullptr)) {
+                             GVariant* in = nullptr;
+                             g_variant_get(v, "(v)", &in);
+                             if (g_variant_is_of_type(in, G_VARIANT_TYPE_BOOLEAN)) drawn = g_variant_get_boolean(in);
+                             g_variant_unref(in), g_variant_unref(v);
+                           }
+                           auto* s = static_cast<Shared*>(p);
+                           s->shown = drawn && s->listed;
+                           wake();
+                         },
+                         s);
+}
+
 class SniTray : public Tray {
  public:
   SniTray(std::function<void()> clicked, std::function<void(int)> chosen) : s_(std::make_shared<Shared>()) {
@@ -204,15 +225,21 @@ class SniTray : public Tray {
                                    g_variant_new("(s)", static_cast<Shared*>(p)->name.c_str()), nullptr, G_DBUS_CALL_FLAGS_NONE, 5000, nullptr,
                                    [](GObject* o, GAsyncResult* r, gpointer q) {
                                      GVariant* v = g_dbus_connection_call_finish(G_DBUS_CONNECTION(o), r, nullptr);
-                                     static_cast<Shared*>(q)->shown = v != nullptr;
+                                     static_cast<Shared*>(q)->listed = v != nullptr;
                                      if (v) g_variant_unref(v);
-                                     wake();
+                                     askShown(static_cast<Shared*>(q));
                                    },
                                    p);
           },
           [](GDBusConnection*, const gchar*, gpointer p) {
-            static_cast<Shared*>(p)->shown = false;
+            static_cast<Shared*>(p)->shown = static_cast<Shared*>(p)->listed = false;
             wake();
+          },
+          s.get(), nullptr);
+      s->hosts = g_dbus_connection_signal_subscribe(
+          s->bus, kWatcher, kWatcher, nullptr, "/StatusNotifierWatcher", nullptr, G_DBUS_SIGNAL_FLAGS_NONE,
+          [](GDBusConnection*, const gchar*, const gchar*, const gchar*, const gchar* what, GVariant*, gpointer p) {
+            if (g_str_has_prefix(what, "StatusNotifierHost")) askShown(static_cast<Shared*>(p));
           },
           s.get(), nullptr);
     });
@@ -221,6 +248,7 @@ class SniTray : public Tray {
     onGlib([s = s_] {
       if (!s->bus) return;
       g_bus_unwatch_name(s->watch);
+      g_dbus_connection_signal_unsubscribe(s->bus, s->hosts);
       g_bus_unown_name(s->own);
       g_dbus_connection_unregister_object(s->bus, s->itemReg);
       g_dbus_connection_unregister_object(s->bus, s->menuReg);

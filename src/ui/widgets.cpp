@@ -3,6 +3,10 @@
 #include <algorithm>
 #include <cmath>
 
+#include "font_icons.h"
+#include "font_mono.h"
+#include "font_regular.h"
+#include "font_semibold.h"
 #include "imgui_internal.h"
 #include "misc/cpp/imgui_stdlib.h"
 #include "ui/icons.h"
@@ -10,6 +14,40 @@
 namespace kk::ui {
 
 Look look;
+
+void loadFonts() {
+  ImGuiIO& io = ImGui::GetIO();
+  auto font = [&](const unsigned char* data, size_t n, const char* name) {
+    ImFontConfig f;
+    f.FontDataOwnedByAtlas = false;
+    f.OversampleH = 2;
+    std::snprintf(f.Name, sizeof f.Name, "%s", name);
+    return io.Fonts->AddFontFromMemoryTTF(const_cast<unsigned char*>(data), static_cast<int>(n), 15, &f);
+  };
+  look.regular = font(font_regular, sizeof font_regular, "Inter");
+  look.semibold = font(font_semibold, sizeof font_semibold, "Inter SemiBold");
+  look.mono = font(font_mono, sizeof font_mono, "JetBrains Mono");
+  look.icons = font(font_icons, sizeof font_icons, "Lucide");
+}
+
+const char* stateName(State s) {
+  switch (s) {
+    case State::Stopped: return "Stopped";
+    case State::Asking: return "Choose a screen";
+    case State::Starting: return "Starting";
+    case State::Live: return "Live";
+    case State::Waiting: return "Waiting for data";
+    case State::Retrying: return "Trying again";
+    default: return "Can't start";
+  }
+}
+
+std::string rateText(double kbps) {
+  char b[32];
+  if (kbps >= 1000) std::snprintf(b, sizeof b, "%.1f Mbps", kbps / 1000);
+  else std::snprintf(b, sizeof b, "%.0f kbps", kbps);
+  return b;
+}
 
 namespace {
 ImVec2 add(ImVec2 a, float x, float y) { return {a.x + x, a.y + y}; }
