@@ -265,6 +265,7 @@ int main(int argc, char** argv) {
           if (app->canHide() || app->anyRunning()) app->ask = Ask::Hide;
           else app->quit = true;
           break;
+        case SDL_EVENT_WINDOW_FOCUS_LOST: focused = kk::nowSeconds(); break;  // a click on the tray icon can take it away
         case SDL_EVENT_WINDOW_OCCLUDED: occluded = true; break;
         case SDL_EVENT_WINDOW_EXPOSED: occluded = false; break;
         case SDL_EVENT_SYSTEM_THEME_CHANGED: app->themeChanged(); break;

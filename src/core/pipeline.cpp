@@ -109,7 +109,7 @@ std::string encoderText(const StreamConfig& c, const std::string& e) {
     s = "amfh264enc name=venc usage=low-latency gop-size=" + gop + " rate-control=" + (cqp ? "cqp" : c.rateControl);
     s += cqp ? " qp-i=" + q + " qp-p=" + q : " bitrate=" + kbps;
   } else if (e == "mfh264enc") {
-    s = "mfh264enc name=venc low-latency=true bframes=0 gop-size=" + gop + " bitrate=" + kbps + " rc-mode=" + (cqp ? "cbr" : c.rateControl);
+    s = "mfh264enc name=venc low-latency=true bframes=0 gop-size=" + gop + " bitrate=" + kbps + " rc-mode=" + (c.rateControl == "vbr" ? "pcvbr" : "cbr");
   } else {  // vtenc_h264_hw
     s = e + " name=venc realtime=true allow-frame-reordering=false max-keyframe-interval=" + gop + " bitrate=" + kbps;
   }
@@ -291,20 +291,27 @@ std::vector<EncoderChoice> availableEncoders(const HasElement& has) {
   return out;
 }
 
+namespace {
+struct OpusLayout {
+  const char *streams, *coupled, *mapping;
+};
+// More than two channels need the layout, in the order GStreamer's own sender uses.
+const OpusLayout* opusLayout(int channels) {
+  static const OpusLayout all[] = {{"2", "1", "0,2,1"}, {"2", "2", "0,1,2,3"}, {"3", "2", "0,4,1,2,3"},
+                                   {"4", "2", "0,4,1,2,3,5"}, {"4", "3", "0,4,1,2,3,5,6"}, {"5", "3", "0,6,1,4,5,2,3,7"}};
+  return channels > 2 && channels <= 8 ? &all[channels - 3] : nullptr;
+}
+}  // namespace
+
 std::string incomingCaps(const StreamConfig& c, int payload) {
   std::string s = "application/x-rtp";
   if (c.kind == Kind::ReceiveScreen) {
     s += ",media=video,clock-rate=90000,encoding-name=H264";
   } else if (c.codec == "opus") {
     s += ",media=audio,clock-rate=48000,encoding-name=OPUS";
-    // More than two channels need the layout, in the order GStreamer's own sender uses.
-    static const char* layouts[] = {"", "", "", "2,1,(string)\"0,2,1\"", "2,2,(string)\"0,1,2,3\"", "3,2,(string)\"0,4,1,2,3\"",
-                                    "4,2,(string)\"0,4,1,2,3,5\"", "4,3,(string)\"0,4,1,2,3,5,6\"", "5,3,(string)\"0,6,1,4,5,2,3,7\""};
-    if (c.channels > 2 && *layouts[c.channels]) {
-      const std::string l = layouts[c.channels];
+    if (const OpusLayout* l = opusLayout(c.channels))
       s = "application/x-rtp,media=audio,clock-rate=48000,encoding-name=MULTIOPUS,encoding-params=(string)" + num(c.channels) +
-          ",num_streams=(string)" + l.substr(0, 1) + ",coupled_streams=(string)" + l.substr(2, 1) + ",channel_mapping=" + l.substr(4);
-    }
+          ",num_streams=(string)" + l->streams + ",coupled_streams=(string)" + l->coupled + ",channel_mapping=(string)\"" + l->mapping + "\"";
   } else {
     s += ",media=audio,clock-rate=" + num(c.sampleRate) + ",encoding-name=MPEG4-GENERIC,encoding-params=(string)" + num(c.channels) +
          ",streamtype=(string)5,profile-level-id=(string)2,mode=(string)AAC-hbr,sizelength=(string)13,indexlength=(string)3,"
@@ -320,6 +327,9 @@ std::string sdpFor(const StreamConfig& c) {
   std::string s = "v=0\no=- 0 0 IN " + any + "\ns=" + (c.name.empty() ? "KK Caster" : c.name) + "\nc=IN " + any + "\nt=0 0\n";
   const std::string port = num(c.port);
   if (isVideo(c.kind)) return s + "m=video " + port + " RTP/AVP 96\na=rtpmap:96 H264/90000\na=fmtp:96 packetization-mode=1\n";
+  if (const OpusLayout* l = opusLayout(c.channels); l && c.codec == "opus")
+    return s + "m=audio " + port + " RTP/AVP 97\na=rtpmap:97 multiopus/48000/" + num(c.channels) + "\na=fmtp:97 num_streams=" + l->streams +
+           ";coupled_streams=" + l->coupled + ";channel_mapping=" + l->mapping + "\n";
   if (c.codec == "opus") return s + "m=audio " + port + " RTP/AVP 97\na=rtpmap:97 opus/48000/2\n";
   return s + "m=audio " + port + " RTP/AVP 96\na=rtpmap:96 MPEG4-GENERIC/" + num(c.sampleRate) + "/" + num(c.channels) +
          "\na=fmtp:96 streamtype=5;profile-level-id=2;mode=AAC-hbr;sizelength=13;indexlength=3;indexdeltalength=3;config=" +

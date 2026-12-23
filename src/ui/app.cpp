@@ -1134,7 +1134,8 @@ void App::connectHelp() {
       text((std::string("On the other computer choose \"") + (video ? "Receive a screen" : "Receive sound") + "\" and fill in port " + std::to_string(cfg.port) + ".").c_str());
       ImGui::Dummy({1, px(4)});
       text("With VLC, mpv or ffplay", 15, true);
-      text("Save the file below on the other computer and open it there.");
+      if (cfg.kind == Kind::SendSound && cfg.codec == "opus" && cfg.channels > 2) text("These can't play Opus with more than two channels. Choose AAC for this stream, or use KK Caster or GStreamer there.");
+      else text("Save the file below on the other computer and open it there.");
       ImGui::PopTextWrapPos();
       ImGui::Dummy({1, px(6)});
       const float full = ImGui::GetContentRegionAvail().x, bw = (full - 2 * px(10)) / 3;

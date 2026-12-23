@@ -151,6 +151,11 @@ static void everyChoiceCounts() {
     if (s != "openh264enc" && s != "mfh264enc" && s != "vtenc_h264_hw") CHECK(contains(text(e), "=33") && !contains(text(e), "bitrate="));
   }
   CHECK(contains(text("openh264enc"), "profile=baseline"));
+#ifdef _WIN32
+  c.rateControl = "vbr";
+  CHECK(contains(text("mfh264enc"), "rc-mode=pcvbr"));  // it has a name of its own for this
+  c.rateControl = "cqp";
+#endif
   c.quality = 0;
   CHECK(contains(text("x264enc"), "quantizer=0") && !contains(text("x264enc"), "profile="));  // no loss: that is a profile of its own
 #if !defined(__APPLE__)
@@ -194,6 +199,7 @@ static void surroundSound() {
   for (auto& [n, mask] : layouts) {
     c.channels = n;
     CHECK(contains(plansFor(c, {})[0].description, "channels=" + std::to_string(n) + ",rate=48000,channel-mask=(bitmask)" + mask + " "));
+    CHECK(contains(sdpFor(c), "a=rtpmap:97 multiopus/48000/" + std::to_string(n) + "\na=fmtp:97 num_streams="));
     CHECK(contains(incomingCaps(c, -1), "MULTIOPUS") && contains(incomingCaps(c, -1), "encoding-params=(string)" + std::to_string(n)));
   }
   c.codec = "aac";

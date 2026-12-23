@@ -13,7 +13,7 @@ runtime_hash=2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d
 version=$(sed -n 's/^project(kk-caster VERSION \([0-9.]*\).*/\1/p' "$root/CMakeLists.txt")
 
 libs=${KK_LIBS:-$work/libs}
-"$root/tools/build-libraries.sh" "$libs"
+KK_WORK= "$root/tools/build-libraries.sh" "$libs"  # which clears its own work folder, not this one
 export PKG_CONFIG_PATH=$libs/lib/pkgconfig LD_LIBRARY_PATH=$libs/lib
 
 cmake -S "$root" -B "$work/app" -G Ninja -DCMAKE_BUILD_TYPE=Release -DKK_TESTS=OFF
