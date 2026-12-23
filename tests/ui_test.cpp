@@ -111,7 +111,7 @@ class Desk {
       gRects.swap(gNewRects), gNames.swap(gNewNames);
     }
   }
-  bool waitFor(const std::function<bool()>& f, double seconds = 12) {
+  bool waitFor(const std::function<bool()>& f, double seconds = 30) {
     for (const double end = nowSeconds() + seconds; nowSeconds() < end; SDL_Delay(15)) {
       frame();
       if (f()) return true;

@@ -80,7 +80,10 @@ class Desktop:
         _, (_, _, kids) = self.ask("/MenuBar", "com.canonical.dbusmenu", "GetLayout", GLib.Variant("(iias)", (0, -1, [])))
         return {props["label"]: number for number, props, _ in kids if "label" in props}
 
-    def choose(self, label):
+    def choose(self, label, seconds=10):
+        end = time.time() + seconds  # the menu changes a moment after the stream
+        while label not in self.menu() and time.time() < end:
+            time.sleep(0.1)
         self.ask("/MenuBar", "com.canonical.dbusmenu", "Event", GLib.Variant("(isvu)", (self.menu()[label], "clicked", GLib.Variant("s", ""), 0)))
 
     def property(self, interface, name):
