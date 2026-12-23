@@ -70,6 +70,10 @@ static void screen(int port, const char* encoder, const char* profile, int w, in
   bool lit = false;
   for (size_t i = 0; i + 3 < fg.bgra.size(); i += 4) lit |= fg.bgra[i] > 200;
   check(lit, "  the picture isn't black", get);
+  // On a large screen people see every pixel that was sent
+  get.setView(View::Full);
+  until({&send, &get}, [&] { return get.takeFrame(fg) && fg.width == (w ? w : 1280); });
+  check(fg.width == (w ? w : 1280) && fg.height == (h ? h : 720), ("  in its own size: " + std::to_string(fg.width) + " x " + std::to_string(fg.height)).c_str(), get);
 }
 
 // A tone on the made-up speaker, for as long as it exists

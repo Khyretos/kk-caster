@@ -11,7 +11,7 @@ from fontTools.ttLib import TTFont
 
 NAMES = """monitor-up monitor-down mic volume-2 play square pencil trash-2 eye maximize-2 x sun-moon
 check copy ellipsis plus arrow-right triangle-alert chevron-down chevron-right refresh-cw minimize-2
-power zap settings-2 info mouse-pointer-2 radio folder-open palette undo-2 minus""".split()
+power zap settings-2 info mouse-pointer-2 radio folder-open palette undo-2 minus picture-in-picture-2""".split()
 
 src = sys.argv[1] + "/font/"
 codepoints = json.load(open(src + "codepoints.json"))

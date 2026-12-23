@@ -104,6 +104,7 @@ class Desk {
       SDL_FlushEvents(SDL_EVENT_FIRST, SDL_EVENT_LAST);
       runPosted();
       app->tick();
+      app->drawWindows();
       gNewRects.clear(), gNewNames.clear();
       ImGui_ImplSDLRenderer3_NewFrame();
       ImGui_ImplSDL3_NewFrame();
@@ -194,10 +195,10 @@ class Desk {
     return c;
   }
   // How many different colours there are in a part of the window: a picture has many, a black hole one
-  size_t coloursIn(const ImRect& r) {
+  size_t coloursIn(const ImRect& r, SDL_Window* of = nullptr) {
     std::vector<Uint32> seen;
     const SDL_Rect q{static_cast<int>(r.Min.x), static_cast<int>(r.Min.y), static_cast<int>(r.GetWidth()), static_cast<int>(r.GetHeight())};
-    SDL_Surface* s = SDL_RenderReadPixels(renderer_, &q);
+    SDL_Surface* s = SDL_RenderReadPixels(of ? SDL_GetRenderer(of) : renderer_, &q);
     SDL_Surface* c = s ? SDL_ConvertSurface(s, SDL_PIXELFORMAT_XRGB8888) : nullptr;
     for (int y = 0; c && y < c->h; y += 2)
       for (int x = 0; x < c->w; x += 2) seen.push_back(*reinterpret_cast<Uint32*>(static_cast<Uint8*>(c->pixels) + y * c->pitch + x * 4));
@@ -205,8 +206,19 @@ class Desk {
     std::sort(seen.begin(), seen.end());
     return static_cast<size_t>(std::unique(seen.begin(), seen.end()) - seen.begin());
   }
-  void picture(const std::string& file) {  // to look at when something fails
-    if (SDL_Surface* s = SDL_RenderReadPixels(renderer_, nullptr)) SDL_SavePNG(s, file.c_str()), SDL_DestroySurface(s);
+  // The made-up picture is a white ball on black. Is it there?
+  bool ball(const ImRect& r, SDL_Window* of = nullptr) {
+    const SDL_Rect q{static_cast<int>(r.Min.x), static_cast<int>(r.Min.y), static_cast<int>(r.GetWidth()), static_cast<int>(r.GetHeight())};
+    SDL_Surface* s = SDL_RenderReadPixels(of ? SDL_GetRenderer(of) : renderer_, &q);
+    SDL_Surface* c = s ? SDL_ConvertSurface(s, SDL_PIXELFORMAT_XRGB8888) : nullptr;
+    int white = 0;
+    for (int y = 0; c && y < c->h; ++y)
+      for (int x = 0; x < c->w; ++x) white += (*reinterpret_cast<Uint32*>(static_cast<Uint8*>(c->pixels) + y * c->pitch + x * 4) & 0xf0f0f0) == 0xf0f0f0;
+    SDL_DestroySurface(c), SDL_DestroySurface(s);
+    return white > 150;
+  }
+  void picture(const std::string& file, SDL_Window* of = nullptr) {  // to look at when something fails
+    if (SDL_Surface* s = SDL_RenderReadPixels(of ? SDL_GetRenderer(of) : renderer_, nullptr)) SDL_SavePNG(s, file.c_str()), SDL_DestroySurface(s);
   }
 
   std::unique_ptr<ui::App> app;
@@ -457,6 +469,91 @@ void themes() {
   CHECK(d.places("theme")[0].GetWidth() == 80);
 }
 
+// A stream in a window of its own, which has to go on when the main window is hidden
+void ownWindow() {
+  StreamConfig out = stream(Kind::SendScreen, "Out", 5716), in = stream(Kind::ReceiveScreen, "In", 5716);
+  out.encoder = "x264", out.width = 640, out.height = 360, out.fps = 30;
+  Desk d(with({out, in}));
+  auto open = [&] { return d.app->windows().size(); };
+  auto send = [&](SDL_EventType type, float x = 0, float y = 0, SDL_Keycode key = 0) {
+    SDL_Event e{};
+    e.type = type, e.window.windowID = SDL_GetWindowID(d.app->windows()[0]->window());
+    if (type == SDL_EVENT_MOUSE_MOTION) e.motion.x = x, e.motion.y = y;
+    if (type == SDL_EVENT_MOUSE_BUTTON_DOWN || type == SDL_EVENT_MOUSE_BUTTON_UP) e.button.button = SDL_BUTTON_LEFT, e.button.x = x, e.button.y = y;
+    if (type == SDL_EVENT_KEY_DOWN || type == SDL_EVENT_KEY_UP) e.key.key = key, e.key.scancode = SDL_SCANCODE_ESCAPE;
+    CHECK(d.app->windowEvent(e));
+    d.frame();
+  };
+  auto press = [&](float x, float y, int times = 1) {
+    send(SDL_EVENT_MOUSE_MOTION, x, y);
+    while (times-- > 0 && open()) send(SDL_EVENT_MOUSE_BUTTON_DOWN, x, y), open() ? send(SDL_EVENT_MOUSE_BUTTON_UP, x, y) : void();
+    d.frame(2);
+  };
+  auto escape = [&] {
+    send(SDL_EVENT_KEY_DOWN, 0, 0, SDLK_ESCAPE);
+    if (open()) send(SDL_EVENT_KEY_UP, 0, 0, SDLK_ESCAPE);
+    d.frame(2);
+  };
+  auto full = [&] { return (SDL_GetWindowFlags(d.app->windows()[0]->window()) & SDL_WINDOW_FULLSCREEN) != 0; };
+
+  d.click("more", 1);
+  d.click("Open in its own window");
+  CHECK(open() == 1);
+  if (open() != 1) return;
+  SDL_Window* w = d.app->windows()[0]->window();
+  CHECK(d.waitFor([&] { return std::string(SDL_GetWindowTitle(w)) == "In - KK Caster"; }));
+  CHECK(d.coloursIn({200, 200, 760, 340}, w) > 1);  // it says that the stream is stopped
+  d.click("more", 1);
+  d.click("Open in its own window");  // the same one
+  CHECK(open() == 1);
+
+  d.app->setShown(false);  // the main window is in the tray
+  d.app->trayChosen(100), d.app->trayChosen(101);
+  const ImRect middle{100, 100, 860, 500};
+  const bool live = d.waitFor([&] { return FakeTray::tip == "2 streams are live" && d.ball(middle, w); });
+  CHECK(live);
+  if (!live) d.picture("/tmp/kk-ui-own.png", w);
+  CHECK(d.app->windowsWait() <= 1000);
+
+  press(400, 300);  // the bar appears, and goes away by itself
+  const size_t bar = d.coloursIn({0, 0, 300, 50}, w);
+  CHECK(bar > 3);
+  press(960 - 8 - 36 - 8 - 18, 26);
+  CHECK(full());
+  escape();
+  CHECK(!full() && open() == 1);
+  press(400, 300, 2);
+  CHECK(full());
+  d.waitFor([] { return false; }, 0.5);  // or it counts as the third click
+  press(400, 300, 2);
+  CHECK(!full());
+
+  d.app->trayChosen(101);
+  CHECK(d.waitFor([&] { return !d.app->windows().empty() && FakeTray::label(101) == "Start In"; }));
+  CHECK(open() == 1);  // it stays, for when the stream starts again
+  escape();
+  CHECK(open() == 0);
+
+  d.app->setShown(true);
+  d.click("view", 0);  // from the large view
+  d.click("own");
+  CHECK(open() == 1 && d.there("run"));
+  send(SDL_EVENT_WINDOW_CLOSE_REQUESTED);
+  CHECK(open() == 0 && !d.app->quit && d.app->ask == ui::App::Ask::Nothing);
+  d.click("more", 0);
+  d.click("Open in its own window");
+  CHECK(open() == 1);
+  CHECK(d.waitFor([&] { return d.there("picture") && d.coloursIn(d.places("picture")[0]) > 5; }));  // the card goes on as well
+  press(960 - 8 - 18, 26);  // its own close button
+  CHECK(open() == 0);
+  d.click("more", 0);
+  d.click("Open in its own window");
+  d.click("more", 0);
+  d.click("Remove");
+  d.frame();
+  CHECK(open() == 0);  // nothing left to show
+}
+
 void liveStreams() {
   StreamConfig out = stream(Kind::SendScreen, "Out", 5710), in = stream(Kind::ReceiveScreen, "In", 5710);
   out.encoder = "x264", out.width = 640, out.height = 360, out.fps = 30;
@@ -478,7 +575,7 @@ void liveStreams() {
   d.click("view", 1);
   CHECK(!d.there("run") && d.there("full"));
   CHECK(d.app->pace(true) < 0.02);  // a picture people look at has to move smoothly
-  CHECK(d.waitFor([&] { return d.coloursIn({200, 380, 900, 970}) > 1; }));  // not just black
+  CHECK(d.waitFor([&] { return d.ball({30, 320, 1070, 940}); }));
   d.click("full");
   CHECK(!d.there("back"));
   d.escape();
@@ -616,7 +713,7 @@ int main(int argc, char** argv) {
   const std::pair<const char*, void (*)()> all[] = {
       {"new-screen", newScreenStream}, {"sizes", sizesAndNumbers}, {"sound", soundStreams},  {"menu", cardMenu},     {"themes", themes},
       {"limits", limits},              {"nothing-yet", nothingYet}, {"hiding", hiding},
-      {"live", liveStreams},           {"live-sound", liveSound},  {"crash", afterACrash},   {"taken-over", takenOver}};
+      {"live", liveStreams},           {"live-sound", liveSound},  {"own-window", ownWindow},  {"crash", afterACrash},   {"taken-over", takenOver}};
   for (auto& [name, f] : all)
     if (argc < 2 || std::string(argv[1]) == name) f();
   SDL_Quit();

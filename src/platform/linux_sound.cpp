@@ -257,6 +257,8 @@ class PipeWireDevice : public Graph, public VirtualDevice {
       auto n = nodes.find(port.node);
       if (n == nodes.end() || !port.output || n->second.mark != from_) continue;
       auto target = in.find(port.channel);
+      // With seven channels AAC calls the sides "rear", and the device calls them "side"
+      if (target == in.end() && port.channel.size() == 2 && port.channel[0] == 'R') target = in.find("S" + port.channel.substr(1));
       if (target == in.end()) target = in.size() == 1 ? in.begin() : in.end();
       if (target == in.end()) continue;
       const std::pair key{id, target->second};

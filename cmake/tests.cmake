@@ -21,7 +21,7 @@ endif()
 add_executable(ui_test tests/ui_test.cpp src/platform/linux_tray.cpp ${KK_WINDOW_SOURCES})
 kk_window_target(ui_test)
 target_compile_definitions(ui_test PRIVATE IMGUI_ENABLE_TEST_ENGINE)
-foreach(group new-screen sizes sound limits menu themes live crash taken-over nothing-yet hiding)
+foreach(group new-screen sizes sound limits menu themes live own-window crash taken-over nothing-yet hiding)
   add_test(NAME window-${group} COMMAND ui_test ${group})
 endforeach()
 

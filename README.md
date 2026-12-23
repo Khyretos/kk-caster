@@ -27,7 +27,7 @@
 
 Version 1 was called Qt-Caster. This is a complete rebuild.
 
-- **See your streams.** The live view uses the picture that is being sent, not a second recording.
+- **See your streams,** small, large or in a window of their own. The live view uses the picture that is being sent, not a second recording.
 - **Also for Windows and macOS,** not only for Linux.
 - **One small program.** No Qt, no helper processes, nothing left behind after a crash, and a stream that crashes it can't do so at every start.
 - **Repairs itself:** a lost connection, a missing sound device or a port in use is explained in plain words and tried again.

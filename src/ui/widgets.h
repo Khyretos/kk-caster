@@ -4,6 +4,7 @@
 #include <string>
 #include <vector>
 
+#include "core/stream.h"
 #include "ui/theme.h"
 
 namespace kk::ui {
@@ -22,6 +23,10 @@ struct Look {
   bool settling = false;      // out: some transition isn't finished, draw another frame
 };
 extern Look look;
+void loadFonts();  // for the window ImGui works for now
+
+const char* stateName(State s);
+std::string rateText(double kbps);
 
 inline float px(float v) { return std::floor(v * look.scale + 0.5f); }
 

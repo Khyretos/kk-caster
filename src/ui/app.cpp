@@ -7,10 +7,6 @@
 #include <cstdio>
 
 #include "core/log.h"
-#include "font_icons.h"
-#include "font_mono.h"
-#include "font_regular.h"
-#include "font_semibold.h"
 #include "icon_64.h"
 #include "imgui_internal.h"
 #include "ui/icons.h"
@@ -43,24 +39,6 @@ const char* kindName(Kind k) {
   }
 }
 
-const char* stateName(State s) {
-  switch (s) {
-    case State::Stopped: return "Stopped";
-    case State::Asking: return "Choose a screen";
-    case State::Starting: return "Starting";
-    case State::Live: return "Live";
-    case State::Waiting: return "Waiting for data";
-    case State::Retrying: return "Trying again";
-    default: return "Can't start";
-  }
-}
-
-std::string rateText(double kbps) {
-  char b[32];
-  if (kbps >= 1000) std::snprintf(b, sizeof b, "%.1f Mbps", kbps / 1000);
-  else std::snprintf(b, sizeof b, "%.0f kbps", kbps);
-  return b;
-}
 std::string timeText(double s) {
   char b[32];
   const long n = static_cast<long>(s);
@@ -127,17 +105,7 @@ App::App(SDL_Window* window, SDL_Renderer* renderer, std::string dir, Store stor
   io.IniFilename = nullptr;
   io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
   io.ConfigNavCursorVisibleAuto = true;
-  auto font = [&](const unsigned char* data, size_t n, const char* name) {
-    ImFontConfig f;
-    f.FontDataOwnedByAtlas = false;
-    f.OversampleH = 2;
-    std::snprintf(f.Name, sizeof f.Name, "%s", name);
-    return io.Fonts->AddFontFromMemoryTTF(const_cast<unsigned char*>(data), static_cast<int>(n), 15, &f);
-  };
-  look.regular = font(font_regular, sizeof font_regular, "Inter");
-  look.semibold = font(font_semibold, sizeof font_semibold, "Inter SemiBold");
-  look.mono = font(font_mono, sizeof font_mono, "JetBrains Mono");
-  look.icons = font(font_icons, sizeof font_icons, "Lucide");
+  loadFonts();
   glow_ = makeGlow(renderer_);
   look.glow = reinterpret_cast<ImTextureID>(glow_);
   if (SDL_Surface* s = SDL_LoadPNG_IO(SDL_IOFromConstMem(icon_64, sizeof icon_64), true)) {
@@ -154,6 +122,7 @@ App::App(SDL_Window* window, SDL_Renderer* renderer, std::string dir, Store stor
 
 App::~App() {
   tray_.reset();
+  windows_.clear();
   for (auto& c : cards_) SDL_DestroyTexture(c->texture);
   cards_.clear();
   waitForStops();
@@ -243,17 +212,60 @@ void App::updateViews() {
   for (auto& c : cards_) {
     const auto& cfg = c->stream->config();
     c->stream->setMeter(shown_ && c->seen);
-    c->stream->setView(!shown_ || !isVideo(cfg.kind) ? View::Off : cfg.id == viewing_ ? View::Large : c->seen && viewing_.empty() ? View::Small : View::Off);
+    if (!isVideo(cfg.kind)) continue;
+    View v = !shown_ ? View::Off : cfg.id == viewing_ ? viewFor(window_) : c->seen && viewing_.empty() ? View::Small : View::Off;
+    if (const ViewWindow* w = windowOf(cfg.id)) v = std::max(v, w->view());
+    c->stream->setView(v);
   }
 }
 
-void App::updateTexture(Card& c) {
+ViewWindow* App::windowOf(const std::string& id) const {
+  for (auto& w : windows_)
+    if (w->stream == id) return w.get();
+  return nullptr;
+}
+
+void App::openWindow(const std::string& id) {
+  if (ViewWindow* w = windowOf(id)) return w->raise();
+  auto w = std::make_unique<ViewWindow>(id);
+  if (w->closed) return say("The window can't be opened.");
+  windows_.push_back(std::move(w));
+}
+
+bool App::windowEvent(const SDL_Event& e) {
+  const SDL_Window* to = windows_.empty() ? nullptr : SDL_GetWindowFromEvent(&e);
+  for (auto& w : windows_)
+    if (to && w->window() == to) return w->event(e), true;
+  return false;
+}
+
+int App::windowsWait() const {
+  int wait = 1000;
+  for (auto& w : windows_) wait = std::min(wait, w->wait());
+  return wait;
+}
+
+void App::drawWindows() {
+  if (windows_.empty()) return;
+  updateTheme();
+  for (auto& w : windows_) {
+    Card* c = find(w->stream);
+    if (!c) w->closed = true;
+    else takeFrame(*c), w->draw(*c->stream, theme_, store_.settings.motion);
+  }
+  windows_.erase(std::remove_if(windows_.begin(), windows_.end(), [](auto& w) { return w->closed; }), windows_.end());
+}
+
+// The newest picture goes to every place where people see it
+void App::takeFrame(Card& c) {
   Frame f;
   if (!c.stream->running() && c.texture) {
     SDL_DestroyTexture(c.texture);
     c.texture = nullptr;
   }
   if (!c.stream->takeFrame(f) || f.width <= 0) return;
+  if (ViewWindow* w = windowOf(c.stream->config().id)) w->show(f);
+  if (!shown_) return;
   if (!c.texture || c.texW != f.width || c.texH != f.height) {
     SDL_DestroyTexture(c.texture);
     c.texture = SDL_CreateTexture(renderer_, SDL_PIXELFORMAT_XRGB8888, SDL_TEXTUREACCESS_STREAMING, f.width, f.height);
@@ -350,14 +362,17 @@ void App::setOpen(bool open) {
 
 // ---- The window --------------------------------------------------------------------
 
+void App::updateTheme() {
+  if (themed_) return;
+  theme_ = makeTheme(store_.settings.theme, SDL_GetSystemTheme() != SDL_SYSTEM_THEME_LIGHT, store_.settings.own);
+  themed_ = true, scale_ = 0;
+}
+
 void App::draw(float scale) {
-  if (!themed_ || scale != scale_) {
-    theme_ = makeTheme(store_.settings.theme, SDL_GetSystemTheme() != SDL_SYSTEM_THEME_LIGHT, store_.settings.own);
-    applyTheme(theme_, scale);
-    themed_ = true, scale_ = scale;
-  }
+  updateTheme();
+  if (scale != scale_) applyTheme(theme_, scale), scale_ = scale;
   look.theme = theme_, look.scale = scale, look.motion = store_.settings.motion, look.time = nowSeconds(), look.settling = false;
-  for (auto& c : cards_) updateTexture(*c);
+  for (auto& c : cards_) takeFrame(*c);
 
   const ImGuiViewport* vp = ImGui::GetMainViewport();
   ImDrawList* bg = ImGui::GetBackgroundDrawList();
@@ -611,7 +626,7 @@ void App::card(Card& c, float w) {
   if (iconButton("more", icon::ellipsis, "More", bs)) c.menuAt.reset(), ImGui::OpenPopup("menu");
   if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) c.menuAt = ImGui::GetIO().MousePos, ImGui::OpenPopup("menu");
   const ImGuiViewport* vp = ImGui::GetMainViewport();
-  const float tall = px(16) + px(40) * (cfg.kind == Kind::SendScreen ? 7 : cfg.kind == Kind::ReceiveSound ? 4 : 5), last = vp->Pos.y + vp->Size.y - tall - px(8);
+  const float tall = px(16) + px(40) * (cfg.kind == Kind::SendScreen ? 8 : cfg.kind == Kind::ReceiveScreen ? 6 : cfg.kind == Kind::SendSound ? 5 : 4), last = vp->Pos.y + vp->Size.y - tall - px(8);
   float top = c.menuAt ? c.menuAt->y : by + px(bs) + px(4);
   if (top > last) top = c.menuAt ? last : by - px(4) - tall;  // no room below
   ImGui::SetNextWindowPos({c.menuAt ? c.menuAt->x : right, std::max(top, vp->Pos.y + px(8))}, ImGuiCond_Always, {c.menuAt && c.menuAt->x < right - px(260) ? 0.0f : 1.0f, 0});
@@ -628,6 +643,7 @@ void App::cardMenu(Card& c) {
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, px(2)));
     if (menuItem(icon::pencil, "Change")) beginEdit(s.config(), false);
     if (isVideo(s.config().kind) && menuItem(icon::eye, "Look at it large")) viewing_ = s.config().id;
+    if (isVideo(s.config().kind) && menuItem(icon::picture_in_picture, "Open in its own window")) openWindow(s.config().id);
     if (isSend(s.config().kind) && menuItem(icon::info, "How to receive this")) helping_ = s.config().id, openHelp_ = true;
     if (menuItem(icon::zap, "Start with the app", s.config().autoStart)) s.setAutoStart(!s.config().autoStart), save();
     if (menuItem(icon::copy, "Make a copy")) {
@@ -750,9 +766,11 @@ void App::viewer() {
     std::string t = s.config().name;
     if (s.state() == State::Live) t += "    " + rateText(s.stats().kbps) + "    " + std::to_string(static_cast<int>(std::lround(s.stats().fps))) + " fps";
     const ImVec2 ts = textSize(t.c_str(), 16, true);
-    drawText(d, {p.x + (all.x - ts.x) / 2, p.y + (h - ts.y) / 2}, t, 16, theme_.ink, true, all.x - px(260));
+    drawText(d, {p.x + (all.x - ts.x) / 2, p.y + (h - ts.y) / 2}, t, 16, theme_.ink, true, all.x - px(390));
     ImGui::SetCursorScreenPos({p.x + all.x - px(140), p.y});
     if (button("full", icon::maximize, "Full screen", {px(140), h})) fullscreen_ = true, SDL_SetWindowFullscreen(window_, true);
+    ImGui::SetCursorScreenPos({p.x + all.x - px(190), p.y});
+    if (iconButton("own", icon::picture_in_picture, "Open in its own window", 40)) openWindow(viewing_), close = true;
   }
   const ImGuiViewport* vp = ImGui::GetMainViewport();
   ImVec2 a = fullscreen_ ? vp->Pos : ImVec2{p.x, p.y + h + px(14)};
@@ -760,10 +778,7 @@ void App::viewer() {
   if (fullscreen_) d = ImGui::GetForegroundDrawList();
   d->AddRectFilled(a, b, IM_COL32_BLACK, fullscreen_ ? 0 : px(12));
   if (c->texture) {
-    const float k = std::min((b.x - a.x) / static_cast<float>(c->texW), (b.y - a.y) / static_cast<float>(c->texH));
-    const float w = IM_ROUND(c->texW * k), hh = IM_ROUND(c->texH * k), x = IM_ROUND((a.x + b.x - w) / 2), y = IM_ROUND((a.y + b.y - hh) / 2);
-    // Rounded by a pixel nobody sees: without a graphics card SDL leaves a large plain picture black
-    d->AddImageRounded(reinterpret_cast<ImTextureID>(c->texture), {x, y}, {x + w, y + hh}, {0, 0}, {1, 1}, IM_COL32_WHITE, 1);
+    drawPicture(d, renderer_, c->texture, a, b);
   } else {
     const std::string t = !s.message().empty() ? s.message() : s.state() == State::Stopped ? "This stream is stopped." : "Waiting for the picture";
     const ImVec2 ts = textSize(t.c_str(), 17);

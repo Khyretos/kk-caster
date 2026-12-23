@@ -34,4 +34,5 @@ inline constexpr const char* folder_open = "\xee\x89\x87";
 inline constexpr const char* palette = "\xee\x87\x9d";
 inline constexpr const char* undo = "\xee\x8a\xa1";
 inline constexpr const char* minus = "\xee\x84\x9c";
+inline constexpr const char* picture_in_picture = "\xee\x8e\xaf";
 }  // namespace icon

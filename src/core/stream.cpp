@@ -604,9 +604,9 @@ void Stream::applyView() {
   Element valve = child(pipe_, "pvalve"), caps = child(pipe_, "pcaps");
   if (!valve) return;
   if (view_ != View::Off) {
-    const bool large = view_ == View::Large;
-    GstCaps* c = gst_caps_new_simple("video/x-raw", "format", G_TYPE_STRING, "BGRA", "width", G_TYPE_INT, large ? 1920 : 480, "height",
-                                     G_TYPE_INT, large ? 1080 : 270, "pixel-aspect-ratio", GST_TYPE_FRACTION, 1, 1, nullptr);
+    const bool large = view_ != View::Small;
+    GstCaps* c = gst_caps_new_simple("video/x-raw", "format", G_TYPE_STRING, "BGRA", "pixel-aspect-ratio", GST_TYPE_FRACTION, 1, 1, nullptr);
+    if (view_ != View::Full) gst_caps_set_simple(c, "width", G_TYPE_INT, large ? 1920 : 480, "height", G_TYPE_INT, large ? 1080 : 270, nullptr);
     g_object_set(caps.get(), "caps", c, nullptr);
     gst_caps_unref(c);
     tap_->showEvery = large ? 14000 : 62000;

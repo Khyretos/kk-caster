@@ -11,6 +11,7 @@
 #include "core/config.h"
 #include "core/stream.h"
 #include "platform/tray.h"
+#include "ui/view_window.h"
 #include "ui/widgets.h"
 
 namespace kk::ui {
@@ -39,6 +40,12 @@ class App {
   void trayChosen(int id);
   void explainTrayOnce();
   void explainNoTray();
+
+  // The windows of their own
+  bool windowEvent(const SDL_Event& e);  // true when it was for one of those
+  void drawWindows();
+  int windowsWait() const;  // milliseconds until one of them has to be drawn
+  const std::vector<std::unique_ptr<ViewWindow>>& windows() const { return windows_; }
 
   bool quit = false;
   // What the window has to do next
@@ -90,7 +97,10 @@ class App {
   void save();
   void refreshTray();
   void updateViews();
-  void updateTexture(Card& c);
+  void takeFrame(Card& c);
+  void updateTheme();
+  void openWindow(const std::string& id);
+  ViewWindow* windowOf(const std::string& id) const;
   void removeCard(size_t i);
   Card* find(const std::string& id);
   std::string freeName(Kind k) const;
@@ -102,6 +112,7 @@ class App {
   std::string dir_;
   Store store_;
   std::vector<std::unique_ptr<Card>> cards_;
+  std::vector<std::unique_ptr<ViewWindow>> windows_;
   std::unique_ptr<Tray> tray_;
   std::vector<TrayIcon> trayIcons_;
   std::optional<std::string> trayState_;

@@ -241,6 +241,7 @@ int main(int argc, char** argv) {
     const double pace = app->pace(SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS);
     if (visible && (wanted || app->animating())) wait = std::clamp(static_cast<int>(std::ceil((drawn + pace - now) * 1000)), 0, wait);
     if (visible && frames > 0) wait = 0;
+    wait = std::min(wait, app->windowsWait());
     SDL_Event e;
     bool got = wait > 0 ? SDL_WaitEventTimeout(&e, wait) : SDL_PollEvent(&e);
     for (; got; got = SDL_PollEvent(&e)) {
@@ -255,6 +256,7 @@ int main(int argc, char** argv) {
         lastPress = e.button.timestamp;
       }
       if (echo && (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN || e.type == SDL_EVENT_MOUSE_BUTTON_UP)) continue;
+      if (app->windowEvent(e)) continue;
       ImGui_ImplSDL3_ProcessEvent(&e);
       frames = 3;
       switch (e.type) {
@@ -303,6 +305,7 @@ int main(int argc, char** argv) {
     wanted |= app->tick();
     const bool show = open && !occluded && !(SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED);
     app->setShown(show);
+    app->drawWindows();
     if (!show) continue;
     const bool due = (wanted || app->animating()) && kk::nowSeconds() - drawn >= pace - 0.001;
     if (frames <= 0 && !due) continue;

@@ -32,7 +32,7 @@ struct Frame {
   std::vector<uint8_t> bgra;
 };
 
-enum class View { Off, Small, Large };
+enum class View { Off, Small, Large, Full };  // Full: as large as the stream itself
 
 struct Stats {
   double kbps = 0;
