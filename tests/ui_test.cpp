@@ -495,13 +495,12 @@ void ownWindow() {
     d.frame(2);
   };
   auto full = [&] { return (SDL_GetWindowFlags(d.app->windows()[0]->window()) & SDL_WINDOW_FULLSCREEN) != 0; };
-  // On a busy computer the two clicks can be too far apart to count as a double one, so it tries again.
-  auto twice = [&](bool want) {
-    for (int i = 0; i < 10 && open() && full() != want; ++i) {
-      d.waitFor([] { return false; }, 0.5);  // or it counts as the third click
-      press(400, 300, 2);
-    }
-    return open() && full() == want;
+  // On a busy computer the two clicks can be seconds apart, and they have to count as a double one there as well.
+  auto patient = [&] {
+    ImGuiContext* own = ImGui::GetCurrentContext();
+    ImGui::SetCurrentContext(d.app->windows()[0]->context());
+    ImGui::GetIO().MouseDoubleClickTime = 3600, ImGui::GetIO().MouseSingleClickDelay = 3601;
+    ImGui::SetCurrentContext(own);
   };
 
   d.click("more", 1);
@@ -530,8 +529,11 @@ void ownWindow() {
   CHECK(full());
   escape();
   CHECK(!full() && open() == 1);
-  CHECK(twice(true));
-  CHECK(twice(false));
+  patient();
+  press(400, 300, 2);
+  CHECK(full());
+  press(500, 300, 2);  // somewhere else, or it counts as the third click
+  CHECK(!full());
 
   d.app->trayChosen(101);
   CHECK(d.waitFor([&] { return !d.app->windows().empty() && FakeTray::label(101) == "Start In"; }));
