@@ -54,6 +54,7 @@ class App {
     bool seen = false;  // inside the visible part of the list
     std::array<float, 96> wave{};
     int waveAt = 0;
+    std::optional<ImVec2> menuAt;  // where the right mouse button asked for the menu
   };
   struct Editing {
     StreamConfig c;

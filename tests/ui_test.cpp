@@ -52,7 +52,7 @@ namespace {
 
 struct FakeTray : Tray {
   inline static std::vector<TrayItem> menu;
-  inline static std::string tip;
+  inline static std::string tip, all;  // the first line, and everything
   inline static size_t pixels;
   inline static bool there = true;
   static std::string label(int id) {
@@ -62,7 +62,7 @@ struct FakeTray : Tray {
   }
   bool visible() const override { return there; }
   void update(const std::vector<TrayItem>& m, const std::string& t, const std::vector<TrayIcon>& i) override {
-    menu = m, tip = t, pixels = i.empty() ? 0 : i[0].rgba.size();
+    menu = m, all = t, tip = all.substr(0, all.find('\n')), pixels = i.empty() ? 0 : i[0].rgba.size();
   }
 };
 
@@ -141,10 +141,10 @@ class Desk {
     ImGui_ImplSDL3_ProcessEvent(&e);
     frame();
   }
-  void press(bool down) {
+  void press(bool down, Uint8 button = SDL_BUTTON_LEFT) {
     SDL_Event e{};
     e.type = down ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
-    e.button.windowID = SDL_GetWindowID(window_), e.button.button = SDL_BUTTON_LEFT, e.button.down = down;
+    e.button.windowID = SDL_GetWindowID(window_), e.button.button = button, e.button.down = down;
     ImGui_ImplSDL3_ProcessEvent(&e);
     frame();
   }
@@ -278,12 +278,13 @@ void sizesAndNumbers() {
   CHECK(d.places("##n").size() == 4);  // port, width, height, data
   d.type("##n", "1601", 1);
   d.type("##n", "99999", 2);
+  d.type("##n", "2500", 3);  // any number, not only whole megabits
   d.click("step", 1);  // port + 1
   d.click("save");
   const Store s = d.saved();
   CHECK(s.streams.size() == 1);
   if (s.streams.empty()) return d.picture("/tmp/kk-ui-sizes.png");
-  CHECK(s.streams[0].width == 1600 && s.streams[0].height == 4320 && s.streams[0].port == 5011);
+  CHECK(s.streams[0].width == 1600 && s.streams[0].height == 4320 && s.streams[0].videoKbps == 2500 && s.streams[0].port == 5011);
 }
 
 void soundStreams() {
@@ -294,14 +295,20 @@ void soundStreams() {
   d.click("also");
   d.click("part", 1);  // AAC
   d.click("Advanced");
-  d.click("part", 2);  // mono
-  d.click("part", 6);  // 44.1 kHz
+  d.choose("##ch", "7, surround 6.1");
+  d.click("part", 2);  // 44.1 kHz
+  d.type("##listen", "127.0.0.1");
+  CHECK(d.places("##n").size() == 5);  // port, delay, buffer time, latency time, network buffer
+  d.type("##n", "250", 2);
+  d.type("##n", "30", 3);
+  d.type("##n", "4097", 4);
   d.click("save");
   Store s = d.saved();
   CHECK(s.streams.size() == 1);
   if (s.streams.empty()) return d.picture("/tmp/kk-ui-sound.png");
   CHECK(s.streams[0].virtualDevice && s.streams[0].virtualName == "My-Mic" && s.streams[0].alsoSpeakers);
-  CHECK(s.streams[0].codec == "aac" && s.streams[0].channels == 1 && s.streams[0].sampleRate == 44100);
+  CHECK(s.streams[0].codec == "aac" && s.streams[0].channels == 7 && s.streams[0].sampleRate == 44100);
+  CHECK(s.streams[0].host == "127.0.0.1" && s.streams[0].outputDelayMs == 250 && s.streams[0].latencyMs == 30 && s.streams[0].socketBuffer == 4097);
 
   // A second one can't listen on the same port
   const int port = s.streams[0].port;
@@ -315,7 +322,7 @@ void soundStreams() {
   d.click("Send sound");
   d.type("##host", "a");
   d.click("Advanced");
-  d.click("part", 7);  // made for speech
+  d.click("part", 3);  // made for speech
   d.click("save");
   s = d.saved();
   CHECK(s.streams.size() == 2 && s.streams[1].opusMode == "voip" && s.streams[1].device.empty());
@@ -348,7 +355,7 @@ void limits() {
     d.click("Advanced");
     const size_t fields = d.places("##n").size();
     CHECK(fields > 1);
-    for (size_t i = 0; i < fields; ++i) d.type("##n", i % 2 ? "100000" : "-5", i);
+    for (size_t i = 0; i < fields; ++i) d.type("##n", i % 2 ? "999999999" : "-5", i);
     d.click("save");
     CHECK(!d.there("cancel"));
   }
@@ -356,8 +363,8 @@ void limits() {
   const Store s = d.saved();
   const StreamConfig &screen = s.streams[0], &mic = s.streams[1];
   CHECK(within(screen.port, 1024, 65535) && within(mic.port, 1024, 65535));
-  CHECK(within(screen.videoKbps, 1000, 200000) && within(screen.socketBuffer, 0, 64 << 20));
-  CHECK(within(mic.delayMs, 0, 5000) && within(mic.outputDelayMs, 0, 5000) && within(mic.socketBuffer, 0, 64 << 20));
+  CHECK(within(screen.videoKbps, 500, 200000) && within(screen.socketBuffer, 0, 64 << 20));
+  CHECK(within(mic.delayMs, 0, 5000) && within(mic.outputDelayMs, 0, 10000) && within(mic.latencyMs, 0, 10000) && within(mic.socketBuffer, 0, 64 << 20));
 }
 
 void cardMenu() {
@@ -383,6 +390,19 @@ void cardMenu() {
   SDL_free(clip);
   d.click("close");
   CHECK(!d.there("copy"));
+
+  // The right mouse button opens the menu where it was pressed
+  d.moveTo(300, d.places("more")[0].Min.y);
+  d.press(true, SDL_BUTTON_RIGHT), d.press(false, SDL_BUTTON_RIGHT);
+  d.frame(3);
+  CHECK(d.there("Change") && d.places("Change")[0].Min.x >= 295 && d.places("Change")[0].Min.x < 330);
+  d.click("Change");
+  CHECK(d.there("save"));
+  d.escape();
+  d.click("more", 1);
+  d.click("Look at it large");
+  CHECK(d.there("back") && !d.there("run"));
+  d.escape();
 
   d.click("more", 0);
   d.click("Remove");
@@ -448,6 +468,7 @@ void liveStreams() {
   const bool live = d.waitFor([] { return FakeTray::tip == "2 streams are live"; });
   CHECK(live);
   if (!live) d.picture("/tmp/kk-ui-live.png");
+  CHECK(FakeTray::all == "2 streams are live\nOut: Live\nIn: Live");
   CHECK(d.app->animating() && d.app->anyRunning());
   CHECK(FakeTray::label(100) == "Stop Out");
   CHECK(d.waitFor([&] { return d.places("picture").size() == 2; }));

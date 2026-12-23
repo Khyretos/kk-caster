@@ -43,6 +43,18 @@ const char* kindName(Kind k) {
   }
 }
 
+const char* stateName(State s) {
+  switch (s) {
+    case State::Stopped: return "Stopped";
+    case State::Asking: return "Choose a screen";
+    case State::Starting: return "Starting";
+    case State::Live: return "Live";
+    case State::Waiting: return "Waiting for data";
+    case State::Retrying: return "Trying again";
+    default: return "Can't start";
+  }
+}
+
 std::string rateText(double kbps) {
   char b[32];
   if (kbps >= 1000) std::snprintf(b, sizeof b, "%.1f Mbps", kbps / 1000);
@@ -69,7 +81,8 @@ std::string details(const StreamConfig& c, const Stream& s) {
   if (c.kind == Kind::ReceiveScreen) return "H.264, waits " + std::to_string(c.delayMs) + " ms for late data";
   if (c.kind == Kind::SendScreen) {
     const std::string size = c.width ? std::to_string(c.width) + " x " + std::to_string(c.height) : "Original size";
-    return size + ", up to " + std::to_string(c.fps) + " fps" + (s.encoderLabel().empty() ? "" : ", " + s.encoderLabel());
+    const std::string rate = c.rateControl == "cqp" ? "quality " + std::to_string(c.quality) : rateText(c.videoKbps);
+    return size + ", up to " + std::to_string(c.fps) + " fps, " + rate + (s.encoderLabel().empty() ? "" : ", " + s.encoderLabel());
   }
   const std::string own = deviceName(c);
   if (c.kind == Kind::ReceiveSound) {
@@ -281,6 +294,7 @@ void App::refreshTray() {
   for (size_t i = 0; i < cards_.size(); ++i) {
     const Stream& s = *cards_[i]->stream;
     menu.push_back({100 + static_cast<int>(i), (s.running() ? "Stop " : "Start ") + s.config().name});
+    if (s.running()) tip += "\n" + s.config().name + ": " + stateName(s.state());
   }
   if (!cards_.empty()) menu.push_back({});
   menu.push_back({2, "Quit"});
@@ -528,13 +542,6 @@ void App::card(Card& c, float w) {
   const float tx = v1.x + px(16), textW = bx - tx - px(14);
 
   // Middle: name, state, where it goes, how
-  const std::string label = state == State::Stopped    ? "Stopped"
-                            : state == State::Asking   ? "Choose a screen"
-                            : state == State::Starting ? "Starting"
-                            : live                     ? "Live"
-                            : state == State::Waiting  ? "Waiting for data"
-                            : state == State::Retrying ? "Trying again"
-                                                       : "Can't start";
   const float dotX = tx + px(6), l1 = a.y + pad + px(1);
   drawText(d, {tx, l1}, cfg.name, 18, t.ink, true, textW);
   const float l2 = l1 + px(27), cy = l2 + textSize("X", 14).y / 2;
@@ -547,7 +554,7 @@ void App::card(Card& c, float w) {
   } else {
     d->AddCircle({dotX, cy}, px(4), u32(t.ink2), 0, px(1.5f));
   }
-  std::string line2 = label;
+  std::string line2 = stateName(state);
   if (live) line2 += " for " + timeText(s.stats().seconds);
   drawText(d, {tx + px(19), l2}, line2, 14, t.ink, true, textW - px(19));
   const float l3 = l2 + px(25), l4 = l3 + px(21);
@@ -601,10 +608,13 @@ void App::card(Card& c, float w) {
   ImGui::SetCursorScreenPos({bx + px(100) + 2 * bg + px(bs), by});
   if (iconButton("edit", icon::pencil, "Change", bs)) beginEdit(cfg, false);
   ImGui::SetCursorScreenPos({bx + px(100) + 3 * bg + 2 * px(bs), by});
-  if (iconButton("more", icon::ellipsis, "More", bs)) ImGui::OpenPopup("menu");
+  if (iconButton("more", icon::ellipsis, "More", bs)) c.menuAt.reset(), ImGui::OpenPopup("menu");
+  if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) c.menuAt = ImGui::GetIO().MousePos, ImGui::OpenPopup("menu");
   const ImGuiViewport* vp = ImGui::GetMainViewport();
-  const bool below = by + px(bs) + px(230) < vp->Pos.y + vp->Size.y;  // else the menu opens upwards
-  ImGui::SetNextWindowPos({right, below ? by + px(bs) + px(4) : by - px(4)}, ImGuiCond_Always, {1, below ? 0.0f : 1.0f});
+  const float tall = px(16) + px(40) * (cfg.kind == Kind::SendScreen ? 7 : cfg.kind == Kind::ReceiveSound ? 4 : 5), last = vp->Pos.y + vp->Size.y - tall - px(8);
+  float top = c.menuAt ? c.menuAt->y : by + px(bs) + px(4);
+  if (top > last) top = c.menuAt ? last : by - px(4) - tall;  // no room below
+  ImGui::SetNextWindowPos({c.menuAt ? c.menuAt->x : right, std::max(top, vp->Pos.y + px(8))}, ImGuiCond_Always, {c.menuAt && c.menuAt->x < right - px(260) ? 0.0f : 1.0f, 0});
   cardMenu(c);
 
   ImGui::SetCursorScreenPos(a);
@@ -616,6 +626,8 @@ void App::cardMenu(Card& c) {
   ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(px(8), px(8)));
   if (ImGui::BeginPopup("menu")) {
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, px(2)));
+    if (menuItem(icon::pencil, "Change")) beginEdit(s.config(), false);
+    if (isVideo(s.config().kind) && menuItem(icon::eye, "Look at it large")) viewing_ = s.config().id;
     if (isSend(s.config().kind) && menuItem(icon::info, "How to receive this")) helping_ = s.config().id, openHelp_ = true;
     if (menuItem(icon::zap, "Start with the app", s.config().autoStart)) s.setAutoStart(!s.config().autoStart), save();
     if (menuItem(icon::copy, "Make a copy")) {
@@ -957,6 +969,17 @@ void App::editor() {
   ImGui::PopStyleVar();
 }
 
+namespace {
+void networkRows(StreamConfig& c, float label, float f) {
+  if (!isSend(c.kind)) {
+    row("Listen on", label, "Only when this computer has more than one network and you want to use just one.");
+    textField("##listen", &c.host, "Every address of this computer", f);
+  }
+  row("Network buffer", label, "0 chooses by itself.");
+  number("buf", &c.socketBuffer, 0, 64 << 20, c.socketBuffer ? "bytes" : "automatic", f, 65536);
+}
+}  // namespace
+
 void App::editorPicture(float label, float f) {
   StreamConfig& c = edit_->c;
   if (c.kind == Kind::SendScreen) {
@@ -976,8 +999,8 @@ void App::editorPicture(float label, float f) {
     int fps = c.fps == 30 ? 0 : c.fps == 60 ? 1 : c.fps == 120 ? 2 : -1;
     if (segments("fps", {"30", "60", "120"}, &fps, f)) c.fps = fps == 0 ? 30 : fps == 1 ? 60 : 120;
     row("Data per second", label, "More is sharper, and needs a better network.");
-    int mbps = static_cast<int>(std::lround(c.videoKbps / 1000.0));
-    if (number("rate", &mbps, 1, 200, "Mbps", f)) c.videoKbps = mbps * 1000;
+    const std::string unit = "kbps  =  " + rateText(c.videoKbps);
+    number("rate", &c.videoKbps, 500, 200000, c.videoKbps < 1000 ? "kbps" : unit.c_str(), f, 1000);
     if (screenChosenByNumber()) {
       row("Screen", label);
       int n = c.screenIndex + 1;
@@ -1007,8 +1030,8 @@ void App::editorPicture(float label, float f) {
     row("Rate control", label);
     combo("##rc", {{"cbr", "Constant data"}, {"vbr", "Variable data"}, {"cqp", "Constant quality"}}, &c.rateControl, f);
     if (c.rateControl == "cqp") {
-      row("Quality", label, "Lower is better.");
-      number("q", &c.quality, 1, 51, "lower is better", f);
+      row("Quality", label, "Lower is better. With 0 the processor loses nothing at all, and that needs a very fast network.");
+      number("q", &c.quality, 0, 51, c.quality ? "lower is better" : "the best there is", f);
     }
     row("Profile", label);
     combo("##profile", {{"high", "High"}, {"main", "Main"}, {"baseline", "Baseline, for old devices"}}, &c.profile, f);
@@ -1019,9 +1042,7 @@ void App::editorPicture(float label, float f) {
       combo("##tune", {{"zerolatency", "Least delay"}, {"none", "None"}, {"film", "Film"}, {"animation", "Animation"}, {"grain", "Grain"}, {"stillimage", "Still image"}, {"fastdecode", "Easy to play"}}, &c.tune, f);
     }
   }
-  row("Network buffer", label, "0 chooses by itself.");
-  int kb = c.socketBuffer / 1024;
-  if (number("buf", &kb, 0, 65536, kb ? "KB" : "automatic", f, 64)) c.socketBuffer = kb * 1024;
+  networkRows(c, label, f);
 }
 
 void App::editorSound(float label, float f) {
@@ -1058,13 +1079,9 @@ void App::editorSound(float label, float f) {
   switchRow("Starts with the app", label, "auto", &c.autoStart, c.autoStart ? "Yes" : "No");
   if (!disclosure("Advanced", &edit_->advanced)) return;
   row("Channels", label, "Both computers need the same.");
-  const int counts[] = {1, 2, 6, 8};
-  int ch = 1;
-  for (int i = 0; i < 4; ++i)
-    if (counts[i] == c.channels) ch = i;
-  std::vector<const char*> names{"Mono", "Stereo", "5.1", "7.1"};
-  if (c.channels != counts[ch]) ch = -1;
-  if (segments("ch", names, &ch, f)) c.channels = counts[ch];
+  std::string count = std::to_string(c.channels);
+  if (combo("##ch", {{"1", "1, mono"}, {"2", "2, stereo"}, {"3", "3, with a centre"}, {"4", "4, with two at the back"}, {"5", "5, surround without bass"}, {"6", "6, surround 5.1"}, {"7", "7, surround 6.1"}, {"8", "8, surround 7.1"}}, &count, f))
+    c.channels = std::stoi(count);
   if (c.codec == "aac") {
     row("Sample rate", label, "Both computers need the same.");
     int r = c.sampleRate == 44100 ? 0 : c.sampleRate == 96000 ? 2 : 1;
@@ -1074,13 +1091,11 @@ void App::editorSound(float label, float f) {
     int m = c.opusMode == "voip" ? 1 : c.opusMode == "lowdelay" ? 2 : 0;
     if (segments("mode", {"Everything", "Speech", "Least delay"}, &m, f)) c.opusMode = m == 1 ? "voip" : m == 2 ? "lowdelay" : "audio";
   }
-  if (!send) {
-    row("Playback buffer", label, "0 chooses by itself. Raise it if the sound crackles.");
-    number("out", &c.outputDelayMs, 0, 5000, c.outputDelayMs ? "ms" : "automatic", f, 10);
-  }
-  row("Network buffer", label, "0 chooses by itself.");
-  int kb = c.socketBuffer / 1024;
-  if (number("buf", &kb, 0, 65536, kb ? "KB" : "automatic", f, 64)) c.socketBuffer = kb * 1024;
+  row("Buffer time", label, "How much sound is kept ready. Raise it if the sound crackles. 0 chooses by itself.");
+  number("out", &c.outputDelayMs, 0, 10000, c.outputDelayMs ? "ms" : "automatic", f, 10);
+  row("Latency time", label, "How much sound is passed on at once. Lower is more direct, and more work. 0 chooses by itself.");
+  number("latency", &c.latencyMs, 0, 10000, c.latencyMs ? "ms" : "automatic", f, 5);
+  networkRows(c, label, f);
 }
 
 // ---- Small things -------------------------------------------------------------------

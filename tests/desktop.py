@@ -104,7 +104,7 @@ class Desktop:
         return self.ask(path, "org.freedesktop.DBus.Properties", "Get", GLib.Variant("(ss)", (interface, name)))[0]
 
     def tooltip(self):
-        return self.property("org.kde.StatusNotifierItem", "ToolTip")[3]
+        return self.property("org.kde.StatusNotifierItem", "ToolTip")[3].split("\n")[0]
 
     def stop_sharing(self):  # the button most desktops show while a screen is shared
         self.bus.emit_signal(None, self.sessions[-1], "org.freedesktop.portal.Session", "Closed", None)

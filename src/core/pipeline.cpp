@@ -89,6 +89,7 @@ std::string encoderText(const StreamConfig& c, const std::string& e) {
     if (c.tune == "film" || c.tune == "animation" || c.tune == "grain") s += " tune=zerolatency psy-tune=" + c.tune;
     else if (c.tune != "none") s += " tune=" + c.tune;
     s += " bframes=0";  // frames that wait for later ones add delay
+    if (cqp && c.quality == 0) return s + " ! video/x-h264";  // without loss, for which H.264 has a profile of its own
   } else if (e == "openh264enc") {
     s = "openh264enc name=venc usage-type=screen rate-control=bitrate bitrate=" + num(c.videoKbps * 1000LL) + " gop-size=" + gop;
     profile = "baseline";
@@ -102,7 +103,8 @@ std::string encoderText(const StreamConfig& c, const std::string& e) {
     s += cqp ? " qp-const=" + q : " bitrate=" + kbps;
   } else if (e == "qsvh264enc") {
     s = "qsvh264enc name=venc low-latency=true b-frames=0 gop-size=" + gop + " rate-control=" + c.rateControl;
-    s += cqp ? " qp-i=" + q + " qp-p=" + q : " bitrate=" + kbps;
+    const std::string best = num(std::max(c.quality, 1));  // here 0 means that the driver chooses
+    s += cqp ? " qp-i=" + best + " qp-p=" + best : " bitrate=" + kbps;
   } else if (e == "amfh264enc") {
     s = "amfh264enc name=venc usage=low-latency gop-size=" + gop + " rate-control=" + (cqp ? "cqp" : c.rateControl);
     s += cqp ? " qp-i=" + q + " qp-p=" + q : " bitrate=" + kbps;
@@ -157,29 +159,35 @@ std::vector<Plan> sendScreen(const StreamConfig& c, const ScreenSource& src, con
   return plans;
 }
 
-std::string soundSource(bool madeUp) {
-  if (madeUp) return "audiotestsrc name=src is-live=true volume=0.3 ! audio/x-raw,rate=48000,channels=2";
+// The times of the sound system itself. It wants microseconds.
+std::string soundTimes(const StreamConfig& c, int bufferMs, int latencyMs) {
+  const int buffer = c.outputDelayMs ? c.outputDelayMs : std::max(bufferMs, 2 * c.latencyMs);
+  const int latency = c.latencyMs ? c.latencyMs : std::max(buffer / 6, latencyMs);
+  if (!buffer && !latency) return {};
+  return " buffer-time=" + num((buffer ? buffer : 2 * latency) * 1000LL) + " latency-time=" + num((buffer ? std::min(latency, buffer) : latency) * 1000LL);
+}
+
+std::string soundSource(const StreamConfig& c) {
+  if (c.madeUp) return "audiotestsrc name=src is-live=true volume=0.3 ! audio/x-raw,rate=48000,channels=2";
 #if defined(_WIN32)
-  return "wasapi2src name=src low-latency=true";
+  const std::string times = soundTimes(c, 0, 0);
+  return "wasapi2src name=src" + (times.empty() ? " low-latency=true" : times);
 #elif defined(__APPLE__)
-  return "osxaudiosrc name=src";
+  return "osxaudiosrc name=src" + soundTimes(c, 0, 0);
 #else
   // pipewiresrc made sound choppy here before, so sound goes through the PulseAudio interface.
-  return "pulsesrc name=src latency-time=10000 buffer-time=60000";
+  return "pulsesrc name=src" + soundTimes(c, 60, 5);
 #endif
 }
 
-std::string soundSink(int delayMs, bool madeUp) {
-  if (madeUp) return "fakesink name=sink sync=true";
+std::string soundSink(const StreamConfig& c) {
+  if (c.madeUp) return "fakesink name=sink sync=true";
 #if defined(_WIN32)
-  (void)delayMs;
-  return "wasapi2sink name=sink";
+  return "wasapi2sink name=sink" + soundTimes(c, 0, 0);
 #elif defined(__APPLE__)
-  (void)delayMs;
-  return "osxaudiosink name=sink";
+  return "osxaudiosink name=sink" + soundTimes(c, 0, 0);
 #else
-  const long long us = (delayMs > 0 ? delayMs : 60) * 1000LL;
-  return "pulsesink name=sink buffer-time=" + num(us) + " latency-time=" + num(std::max(us / 6, 5000LL));
+  return "pulsesink name=sink" + soundTimes(c, 60, 5);
 #endif
 }
 
@@ -191,6 +199,7 @@ std::string layout(const StreamConfig& c) {
     case 4: mask = c.codec == "opus" ? "0x33" : "0x107"; break;
     case 5: mask = "0x37"; break;
     case 6: mask = "0x3f"; break;
+    case 7: mask = c.codec == "opus" ? "0xd0f" : "0x13f"; break;
     case 8: mask = "0xc3f"; break;
     default: break;
   }
@@ -201,7 +210,7 @@ std::string layout(const StreamConfig& c) {
 const char* kLevel = " ! level name=level interval=66000000 post-messages=false";
 
 Plan sendSound(const StreamConfig& c) {
-  std::string s = soundSource(c.madeUp) + " ! queue max-size-time=200000000 leaky=downstream ! audioconvert ! audioresample"
+  std::string s = soundSource(c) + " ! queue max-size-time=200000000 leaky=downstream ! audioconvert ! audioresample"
                   " ! " + layout(c) + kLevel;
   if (c.codec == "opus") {
     const char* type = c.opusMode == "voip" ? "voice" : c.opusMode == "lowdelay" ? "restricted-lowdelay" : "generic";
@@ -227,7 +236,7 @@ Plan receiveSound(const StreamConfig& c) {
   s += c.codec == "opus" ? "rtpopusdepay ! opusdec plc=true" : "rtpmp4gdepay ! aacparse ! avdec_aac";
   s += std::string(" ! audioconvert ! audioresample") + kLevel;
   const std::string q = " ! queue max-size-time=500000000 leaky=downstream ! audioconvert ! audioresample ! ";
-  s += q + soundSink(c.outputDelayMs, c.madeUp);
+  s += q + soundSink(c);
   return {s, "", false};
 }
 
@@ -245,6 +254,8 @@ Plan receiveScreen(const StreamConfig& c) {
 // The two bytes that tell an AAC decoder the rate and channels.
 std::string aacConfig(int rate, int channels) {
   const int idx = rate == 96000 ? 0 : rate == 44100 ? 4 : 3;
+  // AAC has no number for seven channels. It lists the speakers instead, in the way FFmpeg does.
+  if (channels == 7) return std::string(idx == 0 ? "10000408" : idx == 4 ? "12000508" : "118004c8") + "48002000c44000";
   const int layout = channels == 8 ? 7 : channels;
   const int v = (2 << 11) | (idx << 7) | (layout << 3);
   char b[8];
@@ -288,7 +299,7 @@ std::string incomingCaps(const StreamConfig& c, int payload) {
     s += ",media=audio,clock-rate=48000,encoding-name=OPUS";
     // More than two channels need the layout, in the order GStreamer's own sender uses.
     static const char* layouts[] = {"", "", "", "2,1,(string)\"0,2,1\"", "2,2,(string)\"0,1,2,3\"", "3,2,(string)\"0,4,1,2,3\"",
-                                    "4,2,(string)\"0,4,1,2,3,5\"", "", "5,3,(string)\"0,6,1,4,5,2,3,7\""};
+                                    "4,2,(string)\"0,4,1,2,3,5\"", "4,3,(string)\"0,4,1,2,3,5,6\"", "5,3,(string)\"0,6,1,4,5,2,3,7\""};
     if (c.channels > 2 && *layouts[c.channels]) {
       const std::string l = layouts[c.channels];
       s = "application/x-rtp,media=audio,clock-rate=48000,encoding-name=MULTIOPUS,encoding-params=(string)" + num(c.channels) +

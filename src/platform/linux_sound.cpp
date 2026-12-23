@@ -174,6 +174,7 @@ const char* positions(int channels) {
     case 4: return "FL,FR,RL,RR";
     case 5: return "FL,FR,FC,RL,RR";
     case 6: return "FL,FR,FC,LFE,RL,RR";
+    case 7: return "FL,FR,FC,LFE,RC,SL,SR";
     case 8: return "FL,FR,FC,LFE,RL,RR,SL,SR";
     default: return "FL,FR";
   }

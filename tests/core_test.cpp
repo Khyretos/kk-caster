@@ -151,6 +151,27 @@ static void everyChoiceCounts() {
     if (s != "openh264enc" && s != "mfh264enc" && s != "vtenc_h264_hw") CHECK(contains(text(e), "=33") && !contains(text(e), "bitrate="));
   }
   CHECK(contains(text("openh264enc"), "profile=baseline"));
+  c.quality = 0;
+  CHECK(contains(text("x264enc"), "quantizer=0") && !contains(text("x264enc"), "profile="));  // no loss: that is a profile of its own
+#if !defined(__APPLE__)
+  CHECK(contains(text("qsvh264enc"), "qp-i=1 "));  // 0 would let the driver choose
+#endif
+
+  // The two times of the sound system, for sending and for receiving
+  for (Kind k : {Kind::SendSound, Kind::ReceiveSound}) {
+    StreamConfig t = defaults(k);
+    t.host = isSend(k) ? "x" : "";
+    auto times = [&](int buffer, int latency) { return t.outputDelayMs = buffer, t.latencyMs = latency, plansFor(t, {})[0].description; };
+    CHECK(contains(times(200, 40), " buffer-time=200000 latency-time=40000"));
+    CHECK(contains(times(120, 0), " buffer-time=120000 latency-time=20000"));
+    CHECK(contains(times(0, 100), " buffer-time=200000 latency-time=100000"));
+    CHECK(contains(times(20, 300), " buffer-time=20000 latency-time=20000"));  // never more at once than there is room for
+#if defined(__linux__)
+    CHECK(contains(times(0, 0), " buffer-time=60000 latency-time=10000"));
+#else
+    CHECK(!contains(times(0, 0), "buffer-time="));
+#endif
+  }
 
   ScreenSource s;
   c.showCursor = false, c.screenIndex = 2;
@@ -169,14 +190,14 @@ static void everyChoiceCounts() {
 static void surroundSound() {
   StreamConfig c = defaults(Kind::SendSound);
   c.host = "x";
-  const std::pair<int, const char*> layouts[] = {{3, "0x7"}, {4, "0x33"}, {5, "0x37"}, {6, "0x3f"}, {8, "0xc3f"}};
+  const std::pair<int, const char*> layouts[] = {{3, "0x7"}, {4, "0x33"}, {5, "0x37"}, {6, "0x3f"}, {7, "0xd0f"}, {8, "0xc3f"}};
   for (auto& [n, mask] : layouts) {
     c.channels = n;
     CHECK(contains(plansFor(c, {})[0].description, "channels=" + std::to_string(n) + ",rate=48000,channel-mask=(bitmask)" + mask + " "));
     CHECK(contains(incomingCaps(c, -1), "MULTIOPUS") && contains(incomingCaps(c, -1), "encoding-params=(string)" + std::to_string(n)));
   }
   c.codec = "aac";
-  const std::pair<std::pair<int, int>, const char*> configs[] = {{{48000, 2}, "1190"}, {{44100, 2}, "1210"}, {{96000, 1}, "1008"}, {{48000, 8}, "11b8"}};
+  const std::pair<std::pair<int, int>, const char*> configs[] = {{{48000, 2}, "1190"}, {{44100, 2}, "1210"}, {{96000, 1}, "1008"}, {{48000, 8}, "11b8"}, {{48000, 7}, "118004c848002000c44000"}, {{44100, 7}, "1200050848002000c44000"}};
   for (auto& [what, config] : configs) {
     c.sampleRate = what.first, c.channels = what.second;
     CHECK(contains(incomingCaps(c, 96), std::string("config=(string)") + config) && contains(sdpFor(c), std::string("config=") + config));
@@ -261,6 +282,9 @@ static void impossibleSettings() {
   clamp(c);
   CHECK(c.fps <= 240 && c.videoKbps >= 100 && c.quality <= 51 && c.width >= 16);
   CHECK(c.speedPreset == "ultrafast" && c.tune == "zerolatency" && c.profile == "high" && c.rateControl == "cbr" && c.encoder == "auto");
+  for (int n = 1; n <= 8; ++n) CHECK((c.channels = n, clamp(c), c.channels == n));
+  c.videoKbps = 2500, c.quality = 0, c.outputDelayMs = 10000, c.latencyMs = 10000, c.socketBuffer = 4097, clamp(c);
+  CHECK(c.videoKbps == 2500 && c.quality == 0 && c.outputDelayMs == 10000 && c.latencyMs == 10000 && c.socketBuffer == 4097);
 }
 
 #ifndef _WIN32

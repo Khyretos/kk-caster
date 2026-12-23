@@ -9,7 +9,7 @@ add_test(NAME core COMMAND core_test)
 
 add_executable(stream_test tests/stream_test.cpp)
 target_link_libraries(stream_test kk-core)
-foreach(group trouble settings screen-high screen-baseline screen-auto)
+foreach(group trouble settings screen-high screen-baseline screen-auto screen-lossless)
   add_test(NAME ${group} COMMAND stream_test ${group})
 endforeach()
 
@@ -39,7 +39,7 @@ if(KK_SESSION_TESTS)
     add_test(NAME program-${part} COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/tests/program_test.py $<TARGET_FILE:kk-caster> ${part})
     set_tests_properties(program-${part} PROPERTIES RUN_SERIAL ON TIMEOUT 180)  # there is one tray
   endforeach()
-  foreach(group opus opus-surround aac echo cleaned loops restart)
+  foreach(group opus opus-surround opus-other aac aac-other echo cleaned loops restart)
     add_test(NAME ${group} COMMAND stream_test ${group})
   endforeach()
   # These change the default device and restart the sound system, so nothing else may run then
