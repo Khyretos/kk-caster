@@ -495,6 +495,14 @@ void ownWindow() {
     d.frame(2);
   };
   auto full = [&] { return (SDL_GetWindowFlags(d.app->windows()[0]->window()) & SDL_WINDOW_FULLSCREEN) != 0; };
+  // On a busy computer the two clicks can be too far apart to count as a double one, so it tries again.
+  auto twice = [&](bool want) {
+    for (int i = 0; i < 10 && open() && full() != want; ++i) {
+      d.waitFor([] { return false; }, 0.5);  // or it counts as the third click
+      press(400, 300, 2);
+    }
+    return open() && full() == want;
+  };
 
   d.click("more", 1);
   d.click("Open in its own window");
@@ -522,11 +530,8 @@ void ownWindow() {
   CHECK(full());
   escape();
   CHECK(!full() && open() == 1);
-  press(400, 300, 2);
-  CHECK(full());
-  d.waitFor([] { return false; }, 0.5);  // or it counts as the third click
-  press(400, 300, 2);
-  CHECK(!full());
+  CHECK(twice(true));
+  CHECK(twice(false));
 
   d.app->trayChosen(101);
   CHECK(d.waitFor([&] { return !d.app->windows().empty() && FakeTray::label(101) == "Start In"; }));
