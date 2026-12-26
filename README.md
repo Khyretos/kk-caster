@@ -1,8 +1,5 @@
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/branding/banner-dark.png">
-    <img src="docs/branding/banner-light.png" alt="KK Caster: Your screen, across the network." width="100%">
-  </picture>
+  <img src="docs/branding/banner.png" alt="KK Caster: Your screen and your microphone, live on another computer." width="100%">
 </p>
 
 **Your screen and sound, live on another computer.** Straight over your own network, on Linux, Windows and macOS.
